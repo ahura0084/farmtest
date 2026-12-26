@@ -128,7 +128,7 @@ function drawGroundSplats() {
 let bgKey = "bg";
 function loadStage(i) {
   runTime = 0;   // 클리어까지 걸린 실제 시간 (최단 기록용)
-  resetBonus();
+  resetBonus(); bossIntro = null; bossPop = null;
   stageIdx = i; checkpoints = STAGES[i].checkpoints; groundSplats = []; rings.length = 0; lines.length = 0; clouds.length = 0; goldStart = save.gold; resultPop = null;
   // 스테이지마다 계절 맵: 배경 그림과 칸 위치를 바꾼다
   const so = STAGES[i].bg_origin || ST.bg_origin, sc = STAGES[i].bg_cell || ST.bg_cell;
@@ -417,8 +417,8 @@ class Enemy {
     }
     if (this.progress >= this.path.total) { this.done = true; onLeak(this); }
   }
-  damage(a, crit) { if (!this.alive()) return false; a *= farmerTrait("damage_mult", 1); if (this.vulnTime > 0) a *= 1 + this.vuln / 100; if (this.flying) a *= farmerTrait("air_damage_mult", 1); this.hp -= a; addDmgNum(this.pos.x, this.pos.y + this.barY - 14 * S, a, this, crit); if (this.hp <= 0) { this.done = true; Sound.sfx("monster_die"); const fev = hasHidden("h2") ? FEVER_GOLD : 1; addGold(Math.round((this.isBoss ? BOSS_GOLD : KILL_GOLD) * farmerTrait("kill_gold_mult", 1) * fev)); if (fev > 1) fx.coins.push({ x: this.pos.x, y: this.pos.y, t: 0 }); return true; } return false; }   // 일반 1, 돼지 보스 5
-  stun(t) { this.stunTime = Math.max(this.stunTime, t); }
+  damage(a, crit) { if (!this.alive()) return false; a *= farmerTrait("damage_mult", 1); if (this.vulnTime > 0) a *= 1 + this.vuln / 100; if (this.flying) a *= farmerTrait("air_damage_mult", 1); this.hp -= a; if (this.big) bigBossPay(this); addDmgNum(this.pos.x, this.pos.y + this.barY - 14 * S, a, this, crit); if (this.hp <= 0) { this.done = true; Sound.sfx("monster_die"); const fev = hasHidden("h2") ? FEVER_GOLD : 1; addGold(Math.round((this.isBoss ? BOSS_GOLD : KILL_GOLD) * farmerTrait("kill_gold_mult", 1) * fev)); if (fev > 1) fx.coins.push({ x: this.pos.x, y: this.pos.y, t: 0 }); return true; } return false; }   // 일반 1, 돼지 보스 5
+  stun(t) { if (this.big) t *= BIG_STUN; this.stunTime = Math.max(this.stunTime, t); }   // 큰 보스는 기절 절반
   vulnerable(pct, t) { this.vuln = this.vulnTime > 0 ? Math.max(this.vuln, pct) : pct; this.vulnTime = Math.max(this.vulnTime, t); }   // 마늘
   poison(dps, t) { this.poisonDps = this.poisonTime > 0 ? Math.max(this.poisonDps, dps) : dps; this.poisonTime = Math.max(this.poisonTime, t); }   // 레몬
   slow(pct, t) { this.slowFactor = Math.min(this.slowFactor, 1 - pct / 100); this.slowTime = Math.max(this.slowTime, t); }
@@ -654,7 +654,7 @@ function update(dt) {
   if (phase !== "wave" || gameOver) return;
   waveTime += dt;
   while (spawnQueue.length && spawnQueue[0].time <= waveTime) {
-    const s = spawnQueue.shift(), e = new Enemy(s.id, s.hpMult); e.isBoss = !!s.boss; enemies.push(e); if (s.boss) { Sound.sfx("boss_appear"); Sound.bgm("bgm_boss"); }
+    const s = spawnQueue.shift(), e = new Enemy(s.id, s.hpMult); e.isBoss = !!s.boss; if (s.boss) makeBigBoss(e, waveNumber); enemies.push(e); if (s.boss) { Sound.sfx("boss_appear"); Sound.bgm("bgm_boss"); }
   }
   enemies.forEach(e => e.update(dt));
   if (gameOver) return;
@@ -892,6 +892,72 @@ function drawBonusHud() {
   }
 }
 
+// ---------- 30·40·50라운드 큰 보스 ----------
+// 체력 줄 3개 (보통 보스 체력의 몇 배인지). 한 줄을 다 깎을 때마다 금화. 기절 시간은 절반. 라운드가 오를수록 더 크다.
+const BIG_BOSS = {
+  30: { bars: [1, 1, 1], gold: [100, 200, 300], scale: 1.4, desc: "체력 보통 보스의 3배" },
+  40: { bars: [3, 6, 12], gold: [200, 400, 600], scale: 1.8, desc: "체력 3배 · 6배 · 12배" },
+  50: { bars: [10, 20, 40], gold: [500, 1000, 2000], scale: 2.3, desc: "체력 10배 · 20배 · 40배" },
+};
+const BIG_STUN = 0.5, BOSS_INTRO = 3;
+const BAR_COL = ["#aa3ce6", "#ff7814", "#e82828"];   // 남은 줄: 보라 → 주황 → 빨강
+let bossIntro = null;   // { round, t }
+function makeBigBoss(e, round) {
+  const c = BIG_BOSS[round]; if (!c) return;
+  const unit = e.maxHp; let acc = 0;
+  e.big = { round, c, cum: c.bars.map(b => (acc += b * unit)), paid: 0 };
+  e.maxHp = e.hp = acc;
+  e.px *= c.scale; e.sc *= c.scale; e.barY = -e.px * 0.5 - 4;
+  bossIntro = { round, t: 0 };
+}
+// 맞을 때마다: 깎은 양이 줄 경계를 넘으면 그 줄의 금화
+function bigBossPay(e) {
+  const b = e.big, dealt = e.maxHp - Math.max(0, e.hp);
+  while (b.paid < b.cum.length && dealt >= b.cum[b.paid] - 1e-6) {
+    const g = b.c.gold[b.paid]; addGold(g); b.paid++;
+    fx.coins.push({ x: e.pos.x, y: e.pos.y, t: 0 }); bossPop = { g, t: 0 }; Sound.sfx("stage_clear");
+  }
+}
+let bossPop = null;   // 금화 받은 글씨 { g, t }
+function drawBossHud(dt) {
+  if (bossIntro) { bossIntro.t += dt; if (bossIntro.t > BOSS_INTRO) bossIntro = null; }
+  if (bossPop) { bossPop.t += dt; if (bossPop.t > 1.2) bossPop = null; }
+  const e = enemies.find(x => x.big && x.alive());
+  if (e) {
+    const b = e.big, i = Math.min(b.paid, 2), left = 3 - b.paid, lo = i ? b.cum[i - 1] : 0, hi = b.cum[i];
+    const frac = Math.max(0, Math.min(1, (hi - (e.maxHp - e.hp)) / (hi - lo)));
+    const bx = 40, by = 92, bw = 640, bh = 92;
+    ctx.save();
+    ctx.fillStyle = "rgba(40,14,4,0.92)"; ctx.beginPath(); ctx.roundRect(bx - 6, by - 6, bw + 12, bh + 12, 24); ctx.fill();
+    ctx.fillStyle = "#4e200a"; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 20); ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = "#ffce60"; ctx.stroke();
+    ctx.fillStyle = "#961414"; ctx.beginPath(); ctx.roundRect(bx + 12, by + 10, 166, 38, 14); ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = "#ffd678"; ctx.stroke();
+    const gx = bx + 18, gy = by + 54, gw = bw - 36, gh = 28;
+    ctx.fillStyle = "#1e0804"; ctx.beginPath(); ctx.roundRect(gx, gy, gw, gh, 14); ctx.fill();
+    if (left > 1) { ctx.fillStyle = BAR_COL[3 - left + 1]; ctx.beginPath(); ctx.roundRect(gx, gy, gw, gh, 14); ctx.fill(); }
+    const fw = Math.max(gh, gw * frac), col = BAR_COL[3 - left];
+    ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(gx, gy, fw, gh, 14); ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.3)"; ctx.beginPath(); ctx.roundRect(gx + 6, gy + 4, Math.max(0, fw - 12), 7, 4); ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.28)"; ctx.lineWidth = 2; for (let k = 1; k < 10; k++) { const x = gx + gw * k / 10; ctx.beginPath(); ctx.moveTo(x, gy + 4); ctx.lineTo(x, gy + gh - 4); ctx.stroke(); }
+    cardText(b.round + "R BOSS", bx + 95, by + 29, 24, "rgb(255,246,214)", "rgb(70,10,10)", 5);
+    ctx.textAlign = "left"; cardText("왕돼지", bx + 230, by + 29, 24, "rgb(255,230,150)", "rgb(60,20,6)", 5);
+    cardText("x" + left, bx + bw - 150, by + 29, 34, "rgb(255,236,120)", "rgb(90,20,10)", 6);
+    img("rp_coin", bx + bw - 110, by + 14, 30, 30);
+    cardText("+" + b.c.gold[i], bx + bw - 50, by + 29, 26, "rgb(255,226,120)", "rgb(70,30,6)", 5);
+    cardText("HP " + Math.ceil(frac * 100) + "%", gx + gw / 2, gy + gh / 2 + 1, 20, "rgb(255,255,255)", "rgb(60,10,10)", 5);
+    if (bossPop) { const u = bossPop.t / 1.2; ctx.globalAlpha = 1 - u * u; cardText("+" + bossPop.g + " 금화!", VW / 2, by + bh + 40 - 20 * u, 40, "rgb(255,226,90)", "rgb(80,30,6)", 8); ctx.globalAlpha = 1; }
+    ctx.restore();
+  }
+  if (bossIntro) {   // 보스가 나오면 3초 설명판
+    const c = BIG_BOSS[bossIntro.round], t = bossIntro.t, a = Math.min(1, t / 0.25, (BOSS_INTRO - t) / 0.4);
+    ctx.save(); ctx.globalAlpha = Math.max(0, a);
+    ctx.fillStyle = "rgba(30,16,6,0.85)"; ctx.beginPath(); ctx.roundRect(30, 840, 660, 170, 20); ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = "#ffce60"; ctx.stroke();
+    cardText(bossIntro.round + "라운드 보스 · " + c.desc, VW / 2, 885, 30, "rgb(255,232,120)", "rgb(50,22,6)", 6);
+    cardText(`한 줄 깎을 때마다 금화  ${c.gold.join(", ")}`, VW / 2, 937, 26, "rgb(255,246,226)", "rgb(50,22,6)", 5);
+    cardText("기절 시간 절반", VW / 2, 989, 26, "rgb(255,246,226)", "rgb(50,22,6)", 5);
+    ctx.restore();
+  }
+}
+
 function drawGame() {
   ctx.clearRect(0, 0, VW, VH);
   img(bgKey, 0, yOff, bs[0] * S, bs[1] * S);
@@ -1036,6 +1102,7 @@ function drawGame() {
     lines.forEach((l, i) => plainText(l, VW / 2, y0 + 36 + i * 56, 44, "rgb(255,230,140)", "center", 10));
     ctx.globalAlpha = 1;
   }
+  drawBossHud(1 / 60);
   drawBonusHud();
   if (bonusPick) drawBonusPick();
   if (paused) drawPause();
@@ -1117,7 +1184,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.02";
+const VERSION = "1.03";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -2011,7 +2078,7 @@ function loop(t) {
 }
 const ff = new FontFace("SignFont", `url(${B.font})`);
 ff.load().then(f => document.fonts.add(f)).catch(() => {}).finally(() => loadImages(() => { fit(); bounceT = 0; requestAnimationFrame(loop); }));
-window.FD_DEBUG = { set updateTo(v) { updateTo = v; updT = 0; }, set updDl(v) { updDl = v; }, get updDl() { return updDl; }, VERSION, get bonus() { return bonus; }, get bonusPick() { return bonusPick; }, openBonusPick, chooseBonus, bonusTap, useUltimate, set waveNumber(v) { waveNumber = v; }, get speed() { return speed; }, get lives() { return lives; }, critChance, bonusMult, onLeak, ultRect, bonusCardRect, get enemies() { return enemies; }, openResult(w, s, g) { openResult(w, s, g); }, resultTap, get resultPop() { return resultPop; }, set lives(v) { lives = v; }, geom() { return { farmer: FARMER, cell, start: startCell, sc: center(startCell) }; }, centerOf(c) { return center(c); }, hideFarmer() { IMG.farmer = new Image(); }, clearWithered() { withered.clear(); blocked.clear(); }, openFarmer, get SLOTS() { return SLOTS; }, selectSlot, deleteSlot, set fmSlot(v) { fmSlot = v; }, farmerTap, get fm() { return { fmMode, fmSel, fmName, fmDialog }; }, set fmName(v) { fmName = v; }, level, xpProgress, cardXp, addCard, startWave() { startWave(); }, startGame(d) { deck = d; screen = "game"; speed = 1; loadStage(0); }, set runStage(v) { runStage = v; }, get need() { return need(); }, endWaveNow() { waveNumber = CLEAR_WAVES; endWave(); }, get save() { return save; }, addGold, buyCards, set screen(v) { screen = v; }, get removals() { return removals; }, villageTap, goVillage, set villageUnlock(v) { villageUnlock = v; }, heroesTap, set heroScroll(v) { heroScroll = v; },
+window.FD_DEBUG = { makeBigBoss, spawnBoss(r) { const e = new Enemy("pig", 12); e.isBoss = true; makeBigBoss(e, r); enemies.push(e); return e; }, set updateTo(v) { updateTo = v; updT = 0; }, set updDl(v) { updDl = v; }, get updDl() { return updDl; }, VERSION, get bonus() { return bonus; }, get bonusPick() { return bonusPick; }, openBonusPick, chooseBonus, bonusTap, useUltimate, set waveNumber(v) { waveNumber = v; }, get speed() { return speed; }, get lives() { return lives; }, critChance, bonusMult, onLeak, ultRect, bonusCardRect, get enemies() { return enemies; }, openResult(w, s, g) { openResult(w, s, g); }, resultTap, get resultPop() { return resultPop; }, set lives(v) { lives = v; }, geom() { return { farmer: FARMER, cell, start: startCell, sc: center(startCell) }; }, centerOf(c) { return center(c); }, hideFarmer() { IMG.farmer = new Image(); }, clearWithered() { withered.clear(); blocked.clear(); }, openFarmer, get SLOTS() { return SLOTS; }, selectSlot, deleteSlot, set fmSlot(v) { fmSlot = v; }, farmerTap, get fm() { return { fmMode, fmSel, fmName, fmDialog }; }, set fmName(v) { fmName = v; }, level, xpProgress, cardXp, addCard, startWave() { startWave(); }, startGame(d) { deck = d; screen = "game"; speed = 1; loadStage(0); }, set runStage(v) { runStage = v; }, get need() { return need(); }, endWaveNow() { waveNumber = CLEAR_WAVES; endWave(); }, get save() { return save; }, addGold, buyCards, set screen(v) { screen = v; }, get removals() { return removals; }, villageTap, goVillage, set villageUnlock(v) { villageUnlock = v; }, heroesTap, set heroScroll(v) { heroScroll = v; },
   get screen() { return screen; }, set screen(v) { screen = v; }, get phase() { return phase; }, get lives() { return lives; }, set lives(v) { lives = v; },
   get wave() { return waveNumber; }, get enemies() { return enemies; }, get towers() { return towers; }, get withered() { return withered; },
   get pending() { return pending; }, set selectLeft(v) { selectLeft = v; }, get selectLeft() { return selectLeft; }, set speed(v) { speed = v; }, get selected() { return selected; },
