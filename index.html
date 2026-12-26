@@ -1117,12 +1117,14 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.01";
-let updateTo = null, updT = 0, updDown = false;
+const VERSION = "1.02";
+let updateTo = null, updSize = 0, updT = 0, updDown = false;
+// 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
+let updDl = null;
 function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;   // 파일로 열었을 때는 확인하지 않는다
   fetch("version.json?t=" + Date.now(), { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(j => {
-    if (j && j.version && parseFloat(j.version) > parseFloat(VERSION) && !updateTo) { updateTo = String(j.version); updT = 0; Sound.sfx("stage_clear"); }
+    if (j && j.version && parseFloat(j.version) > parseFloat(VERSION) && !updateTo) { updateTo = String(j.version); updSize = j.size || 0; updT = 0; Sound.sfx("stage_clear"); }
   }).catch(() => {});
 }
 checkUpdate(); setInterval(() => { if (screen === "title") checkUpdate(); }, 60000);
@@ -1142,6 +1144,13 @@ function drawUpdate(dt) {
   cardText("업데이트", VW / 2, UPD.y + 62, 46, "rgb(255,232,120)", "rgb(70,30,8)", 10);
   cardText(`새 버전 v${updateTo}이 나왔어요`, VW / 2, UPD.y + 132, 30, "rgb(255,248,230)", "rgb(60,28,8)", 7);
   cardText(`지금 v${VERSION}`, VW / 2, UPD.y + 176, 24, "rgb(240,210,160)", "rgb(60,28,8)", 6);
+  if (updDl) {   // 내려받는 중: 버튼 자리에 게이지
+    const d = updDl, mb = (v) => (v / 1048576).toFixed(1);
+    drawGauge(VW / 2, UPD_BTN.y + 6);
+    const msg = d.err ? "내려받기 실패 · 눌러서 다시" : d.done >= 0 ? "완성! 곧 새 버전으로 시작해요" : d.total ? `내려받는 중 ${mb(d.got)} / ${mb(d.total)} MB` : "내려받는 중…";
+    cardText(msg, VW / 2, UPD_BTN.y + 82, 24, d.done >= 0 ? "rgb(255,236,120)" : "rgb(255,240,210)", "rgb(60,28,8)", 6);
+    ctx.restore(); return;
+  }
   // 초록 버튼
   const b = UPD_BTN, gb = ctx.createLinearGradient(0, b.y, 0, b.y + b.h); gb.addColorStop(0, updDown ? "#4f9a2a" : "#7fd047"); gb.addColorStop(1, updDown ? "#2f6a16" : "#3f8f1d");
   ctx.fillStyle = gb; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 22); ctx.fill(); ctx.lineWidth = 6; ctx.strokeStyle = "#1f4a0b"; ctx.stroke();
@@ -1151,8 +1160,45 @@ function drawUpdate(dt) {
 }
 function updateTap(p) {
   if (!updateTo || updT < 0.3) return false;
-  if (hit(p, UPD_BTN)) { Sound.sfx("ui_tap"); updDown = true; setTimeout(() => location.reload(), 150); }
+  if (!updDl && hit(p, UPD_BTN)) { Sound.sfx("ui_tap"); updDown = true; setTimeout(() => { updDown = false; startDownload(); }, 120); }
+  else if (updDl && updDl.err && hit(p, UPD_BTN)) { Sound.sfx("ui_tap"); startDownload(); }
   return true;   // 창이 떠 있으면 뒤는 못 누른다
+}
+// 새 버전 파일을 실제로 내려받으면서 받은 만큼 게이지를 채운다. 다 받으면 "완성!"으로 1초 보여 주고 새 버전으로 다시 연다.
+const UPD_WAIT = 1;
+function startDownload() {
+  const url = "./?v=" + updateTo;
+  updDl = { got: 0, total: updSize, shown: 0, done: -1, err: false, url };
+  fetch(url, { cache: "reload" }).then(async (r) => {
+    if (!r.ok || !r.body) throw new Error("http " + r.status);
+    const len = +r.headers.get("content-length") || 0;
+    if (!updDl.total) updDl.total = len;
+    const rd = r.body.getReader();
+    for (;;) { const { done, value } = await rd.read(); if (done) break; updDl.got += value.length; if (updDl.got > updDl.total) updDl.total = updDl.got * 1.05; }
+    updDl.total = updDl.got; updDl.done = 0; Sound.sfx("stage_clear");
+  }).catch(() => { updDl.err = true; });
+}
+function stepDownload(dt) {
+  const d = updDl; if (!d) return;
+  const target = d.total ? Math.min(1, d.got / d.total) : 0;
+  d.shown += (target - d.shown) * Math.min(1, dt * 10);   // 게이지가 부드럽게 따라간다
+  if (d.done >= 0) { d.shown = Math.min(1, d.shown + dt * 2); d.done += dt; if (d.done >= UPD_WAIT && !d.go) { d.go = true; location.replace(d.url); } }
+}
+function drawGauge(cx, y) {
+  const d = updDl, w = 380, h = 44, x = cx - w / 2, now = performance.now() / 1000;
+  ctx.fillStyle = "#3b1d07"; ctx.beginPath(); ctx.roundRect(x - 5, y - 5, w + 10, h + 10, 26); ctx.fill();
+  ctx.fillStyle = "#24110a"; ctx.beginPath(); ctx.roundRect(x, y, w, h, 22); ctx.fill();
+  const fw = Math.max(h, w * d.shown);
+  if (d.shown > 0.002) {
+    ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, fw, h, 22); ctx.clip();
+    const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, d.err ? "#e06a4a" : "#9be35c"); g.addColorStop(1, d.err ? "#9c2f1c" : "#3c9a1e");
+    ctx.fillStyle = g; ctx.fillRect(x, y, fw, h);
+    ctx.fillStyle = "rgba(255,255,255,0.16)";   // 흘러가는 빗금
+    for (let i = -2; i < w / 26 + 2; i++) { const sx = x + i * 26 + (now * 60) % 26; ctx.beginPath(); ctx.moveTo(sx, y + h); ctx.lineTo(sx + 13, y + h); ctx.lineTo(sx + 26, y); ctx.lineTo(sx + 13, y); ctx.fill(); }
+    ctx.fillStyle = "rgba(255,255,255,0.28)"; ctx.beginPath(); ctx.roundRect(x + 6, y + 5, fw - 12, h * 0.3, 8); ctx.fill();
+    ctx.restore();
+  }
+  cardText(Math.floor(d.shown * 100) + "%", cx, y + h / 2 + 1, 26, "rgb(255,252,236)", "rgb(30,50,10)", 6);
 }
 
 function drawTitle() {
@@ -1164,7 +1210,7 @@ function drawTitle() {
   ctx.drawImage(IMG.title_play, -r.w / 2, -r.h / 2, r.w, r.h); ctx.restore(); ctx.filter = "none";
   drawVersion();
   drawToast(T_PLAY.y - 120);
-  drawUpdate(1 / 60);
+  stepDownload(1 / 60); drawUpdate(1 / 60);
 }
 function drawToast(y) {
   if (toast.t <= 0) return;
@@ -1965,7 +2011,7 @@ function loop(t) {
 }
 const ff = new FontFace("SignFont", `url(${B.font})`);
 ff.load().then(f => document.fonts.add(f)).catch(() => {}).finally(() => loadImages(() => { fit(); bounceT = 0; requestAnimationFrame(loop); }));
-window.FD_DEBUG = { set updateTo(v) { updateTo = v; updT = 0; }, VERSION, get bonus() { return bonus; }, get bonusPick() { return bonusPick; }, openBonusPick, chooseBonus, bonusTap, useUltimate, set waveNumber(v) { waveNumber = v; }, get speed() { return speed; }, get lives() { return lives; }, critChance, bonusMult, onLeak, ultRect, bonusCardRect, get enemies() { return enemies; }, openResult(w, s, g) { openResult(w, s, g); }, resultTap, get resultPop() { return resultPop; }, set lives(v) { lives = v; }, geom() { return { farmer: FARMER, cell, start: startCell, sc: center(startCell) }; }, centerOf(c) { return center(c); }, hideFarmer() { IMG.farmer = new Image(); }, clearWithered() { withered.clear(); blocked.clear(); }, openFarmer, get SLOTS() { return SLOTS; }, selectSlot, deleteSlot, set fmSlot(v) { fmSlot = v; }, farmerTap, get fm() { return { fmMode, fmSel, fmName, fmDialog }; }, set fmName(v) { fmName = v; }, level, xpProgress, cardXp, addCard, startWave() { startWave(); }, startGame(d) { deck = d; screen = "game"; speed = 1; loadStage(0); }, set runStage(v) { runStage = v; }, get need() { return need(); }, endWaveNow() { waveNumber = CLEAR_WAVES; endWave(); }, get save() { return save; }, addGold, buyCards, set screen(v) { screen = v; }, get removals() { return removals; }, villageTap, goVillage, set villageUnlock(v) { villageUnlock = v; }, heroesTap, set heroScroll(v) { heroScroll = v; },
+window.FD_DEBUG = { set updateTo(v) { updateTo = v; updT = 0; }, set updDl(v) { updDl = v; }, get updDl() { return updDl; }, VERSION, get bonus() { return bonus; }, get bonusPick() { return bonusPick; }, openBonusPick, chooseBonus, bonusTap, useUltimate, set waveNumber(v) { waveNumber = v; }, get speed() { return speed; }, get lives() { return lives; }, critChance, bonusMult, onLeak, ultRect, bonusCardRect, get enemies() { return enemies; }, openResult(w, s, g) { openResult(w, s, g); }, resultTap, get resultPop() { return resultPop; }, set lives(v) { lives = v; }, geom() { return { farmer: FARMER, cell, start: startCell, sc: center(startCell) }; }, centerOf(c) { return center(c); }, hideFarmer() { IMG.farmer = new Image(); }, clearWithered() { withered.clear(); blocked.clear(); }, openFarmer, get SLOTS() { return SLOTS; }, selectSlot, deleteSlot, set fmSlot(v) { fmSlot = v; }, farmerTap, get fm() { return { fmMode, fmSel, fmName, fmDialog }; }, set fmName(v) { fmName = v; }, level, xpProgress, cardXp, addCard, startWave() { startWave(); }, startGame(d) { deck = d; screen = "game"; speed = 1; loadStage(0); }, set runStage(v) { runStage = v; }, get need() { return need(); }, endWaveNow() { waveNumber = CLEAR_WAVES; endWave(); }, get save() { return save; }, addGold, buyCards, set screen(v) { screen = v; }, get removals() { return removals; }, villageTap, goVillage, set villageUnlock(v) { villageUnlock = v; }, heroesTap, set heroScroll(v) { heroScroll = v; },
   get screen() { return screen; }, set screen(v) { screen = v; }, get phase() { return phase; }, get lives() { return lives; }, set lives(v) { lives = v; },
   get wave() { return waveNumber; }, get enemies() { return enemies; }, get towers() { return towers; }, get withered() { return withered; },
   get pending() { return pending; }, set selectLeft(v) { selectLeft = v; }, get selectLeft() { return selectLeft; }, set speed(v) { speed = v; }, get selected() { return selected; },
