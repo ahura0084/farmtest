@@ -128,7 +128,7 @@ function drawGroundSplats() {
 let bgKey = "bg";
 function loadStage(i) {
   runTime = 0;   // 클리어까지 걸린 실제 시간 (최단 기록용)
-  resetBonus(); bossIntro = null; bossPop = null;
+  resetBonus(); bossIntro = null; bossPop = null; runStars = 0;
   stageIdx = i; checkpoints = STAGES[i].checkpoints; groundSplats = []; rings.length = 0; lines.length = 0; clouds.length = 0; goldStart = save.gold; resultPop = null;
   // 스테이지마다 계절 맵: 배경 그림과 칸 위치를 바꾼다
   const so = STAGES[i].bg_origin || ST.bg_origin, sc = STAGES[i].bg_cell || ST.bg_cell;
@@ -418,7 +418,7 @@ class Enemy {
     }
     if (this.progress >= this.path.total) { this.done = true; onLeak(this); }
   }
-  damage(a, crit) { if (!this.alive()) return false; a *= farmerTrait("damage_mult", 1); if (this.vulnTime > 0) a *= 1 + this.vuln / 100; if (this.flying) a *= farmerTrait("air_damage_mult", 1); this.hp -= a; if (this.big) bigBossPay(this); addDmgNum(this.pos.x, this.pos.y + this.barY - 14 * S, a, this, crit); if (this.hp <= 0) { this.done = true; Sound.sfx("monster_die"); const fev = hasHidden("h2") ? FEVER_GOLD : 1; addGold(Math.round((this.isBoss ? BOSS_GOLD : KILL_GOLD) * farmerTrait("kill_gold_mult", 1) * fev)); if (fev > 1) fx.coins.push({ x: this.pos.x, y: this.pos.y, t: 0 }); return true; } return false; }   // 일반 1, 돼지 보스 5
+  damage(a, crit) { if (!this.alive()) return false; a *= farmerTrait("damage_mult", 1); if (this.vulnTime > 0) a *= 1 + this.vuln / 100; if (this.flying) a *= farmerTrait("air_damage_mult", 1); this.hp -= a; if (this.big) bigBossPay(this); addDmgNum(this.pos.x, this.pos.y + this.barY - 14 * S, a, this, crit); if (this.hp <= 0) { this.done = true; Sound.sfx("monster_die"); if (this.big) bossStar(this.big.round); const fev = hasHidden("h2") ? FEVER_GOLD : 1; addGold(Math.round((this.isBoss ? BOSS_GOLD : KILL_GOLD) * farmerTrait("kill_gold_mult", 1) * fev)); if (fev > 1) fx.coins.push({ x: this.pos.x, y: this.pos.y, t: 0 }); return true; } return false; }   // 일반 1, 돼지 보스 5
   stun(t) { if (this.big) t *= BIG_STUN; this.stunTime = Math.max(this.stunTime, t); }   // 큰 보스는 기절 절반
   vulnerable(pct, t) { this.vuln = this.vulnTime > 0 ? Math.max(this.vuln, pct) : pct; this.vulnTime = Math.max(this.vulnTime, t); }   // 마늘
   poison(dps, t) { this.poisonDps = this.poisonTime > 0 ? Math.max(this.poisonDps, dps) : dps; this.poisonTime = Math.max(this.poisonTime, t); }   // 레몬
@@ -615,18 +615,28 @@ function startWave() {
 function onLeak(e) {
   lives -= e.leakDamage; Sound.sfx("leak");
   if (lives <= 0 && tryRevive()) return;
+  if (lives <= 0 && runStars > 0) { lives = 0; endStageWin(runStars, false); return; }   // 30라운드 보스를 잡은 뒤면 진 게 아니라 받은 별로 클리어
   if (lives <= 0) { lives = 0; gameOver = true; enemies = []; projectiles = []; Sound.sfx("game_over"); openResult(false, 0, 0); }
+}
+// 별: 30라운드 보스 1개(스테이지 클리어), 40라운드 보스 2개, 50라운드 보스 3개
+const BOSS_STARS = { 30: 1, 40: 2, 50: 3 };
+let runStars = 0;
+function bossStar(r) {
+  const st = BOSS_STARS[r]; if (!st || st <= runStars) return;
+  runStars = st; markCleared(stageIdx, st, -1);   // 바로 저장: 다음 스테이지가 열린다
+  showBanner(st === 1 ? "별 1개 · 스테이지 클리어!" : `별 ${st}개 달성!`, 2.2); Sound.sfx("stage_clear");
+}
+// 스테이지 끝 (이김): full = 50라운드까지 다 깼는지 (최단 시간 기록은 다 깼을 때만)
+function endStageWin(stars, full) {
+  const got = Math.round(STAGE_CLEAR_GOLD[Math.min(stageIdx, STAGE_CLEAR_GOLD.length - 1)] * farmerTrait("clear_gold_mult", 1)); addGold(got);   // 1스테이지 100, 2스테이지 200, 3스테이지 300, 4스테이지 400
+  markCleared(stageIdx, stars, full ? runTime : -1);
+  Sound.sfx("stage_clear"); gameOver = true; cleared = true; enemies = []; projectiles = [];
+  openResult(true, stars, got);
 }
 function endWave() {
   Sound.bgm("bgm_battle");   // 보스 음악이었으면 다시 전투 음악
   towers.forEach(t => t.lookFront());
-  if (waveNumber >= CLEAR_WAVES) {
-    const got = Math.round(STAGE_CLEAR_GOLD[Math.min(stageIdx, STAGE_CLEAR_GOLD.length - 1)] * farmerTrait("clear_gold_mult", 1)); addGold(got);   // 1스테이지 100, 2스테이지 200, 3스테이지 300, 4스테이지 400
-    markCleared(stageIdx, lives, runTime);
-    // 클리어 문구를 보여 준 뒤 마을로 돌아간다 (다음 스테이지가 열려 있다)
-    Sound.sfx("stage_clear"); gameOver = true; cleared = true; enemies = []; projectiles = [];
-    openResult(true, starsForHearts(lives), got); return;
-  }
+  if (waveNumber >= CLEAR_WAVES) { endStageWin(Math.max(runStars, 1), true); return; }   // 50라운드까지 다 버팀
   setPhase("build");
   if ((waveNumber + 1) % BONUS_EVERY === 0) openBonusPick(waveNumber + 1);   // 10·20·30·40·50라운드 시작 전: 보너스 카드 고르기
 }
@@ -1184,7 +1194,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.05";
+const VERSION = "1.06";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -1445,10 +1455,10 @@ function xpProgress(cs) { const lv = level(cs); if (lv >= MAX_LEVEL) return [1, 
 const START_GOLD = 10000;   // 새 게임을 시작할 때 주는 금화
 function newGame(face, nm) { save = { gold: START_GOLD, cards: {}, stagesCleared: 0, stageStars: [0,0,0,0], farmer: face, farmerName: nm }; START_CARDS.forEach(id => save.cards[id] = { stars: 1, dup: 0 }); vAt = -1; villageUnlock = -1; writeSave(); }
 // 랭킹용 기록 (지금은 저장만 한다): 스테이지마다 최단 클리어 시간(초, 실제 걸린 시간. 일시정지 뺌)과 세운 날
-function markCleared(i, left, time) {
+function markCleared(i, stars, time) {   // stars: 이번에 받은 별 (더 많을 때만 바꾼다)
   if (!save.bestTimes) save.bestTimes = [0, 0, 0, 0]; if (!save.bestDates) save.bestDates = ["", "", "", ""];
   if (time > 0 && (!(save.bestTimes[i] > 0) || time < save.bestTimes[i])) { const d = new Date(), p = (n) => String(n).padStart(2, "0");
-    save.bestTimes[i] = Math.round(time * 100) / 100; save.bestDates[i] = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; } if (left >= 0) save.stageStars[i] = Math.max(save.stageStars[i] | 0, starsForHearts(left)); if (i + 1 > (save.stagesCleared | 0)) villageUnlock = i + 1; save.stagesCleared = Math.max(save.stagesCleared | 0, i + 1); writeSave(); }   // 다음 스테이지가 열린다 (마을에서 자물쇠가 풀리고 농부가 걸어간다)   // 다음 스테이지가 열린다
+    save.bestTimes[i] = Math.round(time * 100) / 100; save.bestDates[i] = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; } if (stars > 0) save.stageStars[i] = Math.max(save.stageStars[i] | 0, stars); if (i + 1 > (save.stagesCleared | 0)) villageUnlock = i + 1; save.stagesCleared = Math.max(save.stagesCleared | 0, i + 1); writeSave(); }   // 다음 스테이지가 열린다 (마을에서 자물쇠가 풀리고 농부가 걸어간다)   // 다음 스테이지가 열린다
 function addGold(n) { save.gold = Math.max(0, save.gold + n); writeSave(); }
 function addCard(id) {
   const r = { id, new: false, starUp: false }, c = save.cards[id];
@@ -2078,7 +2088,7 @@ function loop(t) {
 }
 const ff = new FontFace("SignFont", `url(${B.font})`);
 ff.load().then(f => document.fonts.add(f)).catch(() => {}).finally(() => loadImages(() => { fit(); bounceT = 0; requestAnimationFrame(loop); }));
-window.FD_DEBUG = { makeBigBoss, spawnBoss(r) { const e = new Enemy("pig", 12); e.isBoss = true; makeBigBoss(e, r); enemies.push(e); return e; }, set updateTo(v) { updateTo = v; updT = 0; }, set updDl(v) { updDl = v; }, get updDl() { return updDl; }, VERSION, get bonus() { return bonus; }, get bonusPick() { return bonusPick; }, openBonusPick, chooseBonus, bonusTap, useUltimate, set waveNumber(v) { waveNumber = v; }, get speed() { return speed; }, get lives() { return lives; }, critChance, bonusMult, onLeak, ultRect, bonusCardRect, get enemies() { return enemies; }, openResult(w, s, g) { openResult(w, s, g); }, resultTap, get resultPop() { return resultPop; }, set lives(v) { lives = v; }, geom() { return { farmer: FARMER, cell, start: startCell, sc: center(startCell) }; }, centerOf(c) { return center(c); }, hideFarmer() { IMG.farmer = new Image(); }, clearWithered() { withered.clear(); blocked.clear(); }, openFarmer, get SLOTS() { return SLOTS; }, selectSlot, deleteSlot, set fmSlot(v) { fmSlot = v; }, farmerTap, get fm() { return { fmMode, fmSel, fmName, fmDialog }; }, set fmName(v) { fmName = v; }, level, xpProgress, cardXp, addCard, startWave() { startWave(); }, startGame(d) { deck = d; screen = "game"; speed = 1; loadStage(0); }, set runStage(v) { runStage = v; }, get need() { return need(); }, endWaveNow() { waveNumber = CLEAR_WAVES; endWave(); }, get save() { return save; }, addGold, buyCards, set screen(v) { screen = v; }, get removals() { return removals; }, villageTap, goVillage, set villageUnlock(v) { villageUnlock = v; }, heroesTap, set heroScroll(v) { heroScroll = v; },
+window.FD_DEBUG = { get runStars() { return runStars; }, makeBigBoss, spawnBoss(r) { const e = new Enemy("pig", 12); e.isBoss = true; makeBigBoss(e, r); enemies.push(e); return e; }, set updateTo(v) { updateTo = v; updT = 0; }, set updDl(v) { updDl = v; }, get updDl() { return updDl; }, VERSION, get bonus() { return bonus; }, get bonusPick() { return bonusPick; }, openBonusPick, chooseBonus, bonusTap, useUltimate, set waveNumber(v) { waveNumber = v; }, get speed() { return speed; }, get lives() { return lives; }, critChance, bonusMult, onLeak, ultRect, bonusCardRect, get enemies() { return enemies; }, openResult(w, s, g) { openResult(w, s, g); }, resultTap, get resultPop() { return resultPop; }, set lives(v) { lives = v; }, geom() { return { farmer: FARMER, cell, start: startCell, sc: center(startCell) }; }, centerOf(c) { return center(c); }, hideFarmer() { IMG.farmer = new Image(); }, clearWithered() { withered.clear(); blocked.clear(); }, openFarmer, get SLOTS() { return SLOTS; }, selectSlot, deleteSlot, set fmSlot(v) { fmSlot = v; }, farmerTap, get fm() { return { fmMode, fmSel, fmName, fmDialog }; }, set fmName(v) { fmName = v; }, level, xpProgress, cardXp, addCard, startWave() { startWave(); }, startGame(d) { deck = d; screen = "game"; speed = 1; loadStage(0); }, set runStage(v) { runStage = v; }, get need() { return need(); }, endWaveNow() { waveNumber = CLEAR_WAVES; endWave(); }, get save() { return save; }, addGold, buyCards, set screen(v) { screen = v; }, get removals() { return removals; }, villageTap, goVillage, set villageUnlock(v) { villageUnlock = v; }, heroesTap, set heroScroll(v) { heroScroll = v; },
   get screen() { return screen; }, set screen(v) { screen = v; }, get phase() { return phase; }, get lives() { return lives; }, set lives(v) { lives = v; },
   get wave() { return waveNumber; }, get enemies() { return enemies; }, get towers() { return towers; }, get withered() { return withered; },
   get pending() { return pending; }, set selectLeft(v) { selectLeft = v; }, get selectLeft() { return selectLeft; }, set speed(v) { speed = v; }, get selected() { return selected; },
