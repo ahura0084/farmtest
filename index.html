@@ -129,7 +129,7 @@ function drawGroundSplats() {
 
 let bgKey = "bg";
 function loadStage(i) {
-  zoom = 1; panX = 0; panY = 0;
+  zoom = 1; panX = 0; panY = 0; eggFast = false; spdTaps = [];   /* 숨은 10배속은 판마다 새로 */
   runTime = 0;   // 클리어까지 걸린 실제 시간 (최단 기록용)
   resetBonus(); bossIntro = null; bossPop = null; runStars = 0; runPct50 = 0; runImproved = false; runPctB = { 30: 0, 40: 0 }; runBoss = { 30: 0, 40: 0, 50: 0 }; runRage = 0; runClear = null; runSent = false;
   stageIdx = i; checkpoints = STAGES[i].checkpoints; groundSplats = []; slamFx = []; rings.length = 0; lines.length = 0; clouds.length = 0; goldStart = save.gold; resultPop = null;
@@ -767,7 +767,7 @@ function endStageWin(stars, full) {
 }
 function endWave() {
   Sound.bgm("bgm_battle");
-  if (speed === 10) { const bs = baseSteps(); speed = bs[bs.length - 1]; }   /* 40·50라운드가 끝나면 10배속은 풀린다 */   // 보스 음악이었으면 다시 전투 음악
+  if (speed === 10 && !eggFast) { const bs = baseSteps(); speed = bs[bs.length - 1]; }   /* 40·50라운드가 끝나면 10배속은 풀린다 (숨은 10배속이면 그대로) */   // 보스 음악이었으면 다시 전투 음악
   { let h = 0; towers.forEach(t => { if (t.data.role === "heal") h += t.stats().heal || 1; });   // 딸기: 웨이브를 버틸 때마다 하트
     if (h > 0 && lives < maxLives) { const add = Math.min(h, maxLives - lives); lives += add; showBanner(`딸기가 하트 +${add} 채웠어요`, 1.6); }
     // 딸기: 5라운드를 버티면 시든 타일이 된다 (그 칸은 시든 칸처럼 다시 쓸 수 있다)
@@ -909,7 +909,8 @@ const rangeMult = () => farmerTrait("range_mult", 1) * bonusMult("rng");
 const FAST_ROUNDS = [40, 50];   /* 40·50라운드 웨이브 중에만 10배속 */
 const baseSteps = () => hasHidden("h2") ? [1, 2, 3, 5] : [1, 2, 3];
 const fastOk = () => phase === "wave" && FAST_ROUNDS.includes(waveNumber);
-const speedSteps = () => fastOk() ? [...baseSteps(), 10] : baseSteps();
+let eggFast = false, spdTaps = [];   /* 숨은 10배속: 30초 안에 배속 버튼을 15번(1→2→3 다섯 바퀴) 누르면 이번 판 끝날 때까지 10배속을 고를 수 있다. 알림 없음 */
+const speedSteps = () => (fastOk() || eggFast) ? [...baseSteps(), 10] : baseSteps();
 
 function rollBonusCards() {
   const pool = [];
@@ -1453,7 +1454,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.59";
+const VERSION = "1.60";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -2474,7 +2475,10 @@ function onTap(p) {
   if (mr && p.y > BAND_Y + 36 && p.y < PANEL_TOP && hit(pw, mr)) { doMerge(); return; }
   if (hit(p, BTN.pause)) { Sound.sfx("ui_tap"); mergeCell = null; paused = true; return; }
   if (bonus && bonus.ult > 0 && hit(p, ultRect())) { useUltimate(); return; }
-  if (hit(p, BTN.spd)) { Sound.sfx("ui_tap"); const ss = speedSteps(); speed = ss[(ss.indexOf(speed) + 1) % ss.length]; spdPop = 0.18; return; }
+  if (hit(p, BTN.spd)) { Sound.sfx("ui_tap");
+    const now = performance.now(); spdTaps.push(now); spdTaps = spdTaps.filter(t => now - t <= 30000);
+    if (!eggFast && spdTaps.length >= 15) { eggFast = true; spdTaps = []; speed = 10; spdPop = 0.18; return; }
+    const ss = speedSteps(); speed = ss[(ss.indexOf(speed) + 1) % ss.length]; spdPop = 0.18; return; }
   if (hit(p, BTN.start)) {
     Sound.sfx("ui_tap");
     if (gameOver) goVillage();   // 클리어든 게임 오버든 마을로
@@ -2648,7 +2652,7 @@ function loop(t) {
 }
 const ff = new FontFace("SignFont", `url(${B.font})`);
 ff.load().then(f => document.fonts.add(f)).catch(() => {}).finally(() => loadImages(() => { fit(); bounceT = 0; requestAnimationFrame(loop); }));
-window.FD_DEBUG = { buildWave, get MON() { return MON; }, summonSpots, summonFriends, speedSteps, get wave() { return waveNumber; }, set heroPopup(v) { heroPopup = v; }, set mergeCell(v) { mergeCell = v; }, doMerge, newGameIn, get SLOTSraw() { return SLOTS; }, get zoom() { return [zoom, panX, panY]; }, setZoom(z, px, py) { zoom = z; panX = px; panY = py; clampPan(); }, toWorld, startStage(d, i) { deck = d; screen = "game"; speed = 1; loadStage(i); }, markCleared, endWave() { endWave(); }, get projectiles() { return projectiles; }, shotAndSubmit, get shotView() { return shotView; }, openResult(w,s2,g){ openResult(w,s2,g); }, set runPct50(v) { runPct50 = v; }, set runPctB(v) { runPctB = v; }, get runPct50() { return runPct50; }, flushPct50, set stageIdx(v) { stageIdx = v; }, openRanking, set rankData(v) { rankData = v; }, get rankData() { return rankData; }, rankCmp, markPig, submitRank, set rankTab(v) { rankTab = v; }, set rankScroll(v) { rankScroll = v; }, enrage, set infoCell(v) { infoCell = v; infoT = 0; }, get towers() { return towers; }, get runStars() { return runStars; }, makeBigBoss, spawnBoss(r) { const e = new Enemy("pig", 12); e.isBoss = true; makeBigBoss(e, r); enemies.push(e); return e; }, set updateTo(v) { updateTo = v; updT = 0; }, set updDl(v) { updDl = v; }, get updDl() { return updDl; }, VERSION, get bonus() { return bonus; }, get bonusPick() { return bonusPick; }, openBonusPick, chooseBonus, bonusTap, useUltimate, set waveNumber(v) { waveNumber = v; }, get speed() { return speed; }, get lives() { return lives; }, critChance, bonusMult, onLeak, ultRect, bonusCardRect, get enemies() { return enemies; }, openResult(w, s, g) { openResult(w, s, g); }, resultTap, get resultPop() { return resultPop; }, set lives(v) { lives = v; }, geom() { return { farmer: FARMER, cell, start: startCell, sc: center(startCell) }; }, centerOf(c) { return center(c); }, hideFarmer() { IMG.farmer = new Image(); }, clearWithered() { withered.clear(); blocked.clear(); }, openFarmer, get SLOTS() { return SLOTS; }, selectSlot, deleteSlot, set fmSlot(v) { fmSlot = v; }, farmerTap, get fm() { return { fmMode, fmSel, fmName, fmDialog }; }, set fmName(v) { fmName = v; }, level, xpProgress, cardXp, addCard, startWave() { startWave(); }, startGame(d) { deck = d; screen = "game"; speed = 1; loadStage(0); }, set runStage(v) { runStage = v; }, get need() { return need(); }, endWaveNow() { waveNumber = CLEAR_WAVES; endWave(); }, get save() { return save; }, addGold, buyCards, set screen(v) { screen = v; }, get removals() { return removals; }, villageTap, goVillage, set villageUnlock(v) { villageUnlock = v; }, heroesTap, set heroScroll(v) { heroScroll = v; },
+window.FD_DEBUG = { onTap, get eggFast() { return eggFast; }, spdTap() { const p = { x: BTN.spd.x + BTN.spd.w / 2, y: BTN.spd.y + BTN.spd.h / 2 }; return p; }, buildWave, get MON() { return MON; }, summonSpots, summonFriends, speedSteps, get wave() { return waveNumber; }, set heroPopup(v) { heroPopup = v; }, set mergeCell(v) { mergeCell = v; }, doMerge, newGameIn, get SLOTSraw() { return SLOTS; }, get zoom() { return [zoom, panX, panY]; }, setZoom(z, px, py) { zoom = z; panX = px; panY = py; clampPan(); }, toWorld, startStage(d, i) { deck = d; screen = "game"; speed = 1; loadStage(i); }, markCleared, endWave() { endWave(); }, get projectiles() { return projectiles; }, shotAndSubmit, get shotView() { return shotView; }, openResult(w,s2,g){ openResult(w,s2,g); }, set runPct50(v) { runPct50 = v; }, set runPctB(v) { runPctB = v; }, get runPct50() { return runPct50; }, flushPct50, set stageIdx(v) { stageIdx = v; }, openRanking, set rankData(v) { rankData = v; }, get rankData() { return rankData; }, rankCmp, markPig, submitRank, set rankTab(v) { rankTab = v; }, set rankScroll(v) { rankScroll = v; }, enrage, set infoCell(v) { infoCell = v; infoT = 0; }, get towers() { return towers; }, get runStars() { return runStars; }, makeBigBoss, spawnBoss(r) { const e = new Enemy("pig", 12); e.isBoss = true; makeBigBoss(e, r); enemies.push(e); return e; }, set updateTo(v) { updateTo = v; updT = 0; }, set updDl(v) { updDl = v; }, get updDl() { return updDl; }, VERSION, get bonus() { return bonus; }, get bonusPick() { return bonusPick; }, openBonusPick, chooseBonus, bonusTap, useUltimate, set waveNumber(v) { waveNumber = v; }, get speed() { return speed; }, get lives() { return lives; }, critChance, bonusMult, onLeak, ultRect, bonusCardRect, get enemies() { return enemies; }, openResult(w, s, g) { openResult(w, s, g); }, resultTap, get resultPop() { return resultPop; }, set lives(v) { lives = v; }, geom() { return { farmer: FARMER, cell, start: startCell, sc: center(startCell) }; }, centerOf(c) { return center(c); }, hideFarmer() { IMG.farmer = new Image(); }, clearWithered() { withered.clear(); blocked.clear(); }, openFarmer, get SLOTS() { return SLOTS; }, selectSlot, deleteSlot, set fmSlot(v) { fmSlot = v; }, farmerTap, get fm() { return { fmMode, fmSel, fmName, fmDialog }; }, set fmName(v) { fmName = v; }, level, xpProgress, cardXp, addCard, startWave() { startWave(); }, startGame(d) { deck = d; screen = "game"; speed = 1; loadStage(0); }, set runStage(v) { runStage = v; }, get need() { return need(); }, endWaveNow() { waveNumber = CLEAR_WAVES; endWave(); }, get save() { return save; }, addGold, buyCards, set screen(v) { screen = v; }, get removals() { return removals; }, villageTap, goVillage, set villageUnlock(v) { villageUnlock = v; }, heroesTap, set heroScroll(v) { heroScroll = v; },
   get screen() { return screen; }, set screen(v) { screen = v; }, get phase() { return phase; }, get lives() { return lives; }, set lives(v) { lives = v; },
   get wave() { return waveNumber; }, get enemies() { return enemies; }, get towers() { return towers; }, get withered() { return withered; },
   get pending() { return pending; }, set selectLeft(v) { selectLeft = v; }, get selectLeft() { return selectLeft; }, set speed(v) { speed = v; }, get selected() { return selected; },
