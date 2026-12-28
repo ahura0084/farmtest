@@ -235,7 +235,12 @@ class Tower {
     if (bsz) { this.bscale = bodyPx / (bsz[1] * (d.bounce_body_height_ratio || 1)); this.boffY = cell.y * 0.5 - bsz[1] * this.bscale * 0.5 - 2 - this.lift; }
     this.pipY = cell.y * 0.5 - 2 - this.lift - bodyPx - 7;   // 단계 동그라미: 타워 머리 위
   }
-  stats() { return this.data.levels[this.level]; }
+  stats() {   // 지금 단계 수치 + 카드 ★ 보너스 (★ 하나 오를 때마다 데미지 +10%, 기절 +0.1초)
+    const b = this.data.levels[this.level], x = cardStarBonus(this.id); if (x <= 0) return b;
+    const st = { ...b, damage: (b.damage || 1) * (1 + CARD_STAR_DMG * x) };
+    if (b.stun_duration) st.stun_duration = b.stun_duration + CARD_STAR_STUN * x;
+    return st;
+  }
   canUpgrade() { return this.level < this.data.levels.length - 1; }
   face(p, exact) {
     const vx = p.x - this.pos.x, vy = p.y - this.pos.y, bias = exact ? 1 : 1.2;
@@ -1322,7 +1327,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.20";
+const VERSION = "1.21";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -1769,6 +1774,8 @@ function newGameIn(i, face, nm) { SLOTS.current = i; newGame(face, nm); }
 writeSave();
 const isOwned = (id) => !!save.cards[id];
 const starsOf = (id) => save.cards[id] ? save.cards[id].stars : 0;
+const CARD_STAR_DMG = 0.10, CARD_STAR_STUN = 0.1;   // 카드 ★ 하나마다 데미지 +10%, 기절(밤·코코넛) +0.1초
+function cardStarBonus(id) { return save.cards && save.cards[id] ? Math.max(1, Math.min(MAX_STARS, save.cards[id].stars | 0)) - 1 : 0; }
 // 레벨: 기본 3장 = Lv.1, 18종 모두 ★3 (288장) = Lv.50, 그 사이는 모은 비율대로
 const FARMERS = ["jack", "bob", "sam", "lucy", "emma", "mary"], FARMER_KO = { jack: "잭", bob: "밥", sam: "샘", lucy: "루시", emma: "에마", mary: "메리" };
 const FARMER_TITLE = { jack: "청년 농부", bob: "베테랑 농부", sam: "노련한 농부", lucy: "명랑 농부", emma: "만능 농부", mary: "자상한 농부" };
