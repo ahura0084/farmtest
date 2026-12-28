@@ -504,13 +504,13 @@ class Enemy {
   draw() {
     const im = IMG[`m_${this.id}_${this.dir}_${this.frame}`];
     const w = im.naturalWidth * this.sc, h = im.naturalHeight * this.sc;
-    if (this.stunTime > 0 && this.ice) ctx.filter = "hue-rotate(170deg) saturate(1.6) brightness(1.25)";   // 블루베리: 꽁꽁
-    else if (this.stunTime > 0) ctx.filter = "sepia(0.8) saturate(2) brightness(1.1)";
-    else if (this.slowTime > 0) ctx.filter = "hue-rotate(180deg) saturate(0.6) brightness(1.1)";
-    else if (this.rage && !this.big && !(this.rageFlash > 0)) ctx.filter = "sepia(0.7) saturate(2.6) hue-rotate(300deg) brightness(1.08)";   // 성난 일반 몹: 분홍빛
-    else if (this.rageFlash > 0) ctx.filter = `sepia(${this.rageFlash}) saturate(${1 + this.rageFlash * 3}) hue-rotate(-${this.rageFlash * 40}deg)`;
-    ctx.drawImage(im, this.pos.x - w / 2, this.pos.y - h / 2, w, h);
-    ctx.filter = "none";
+    let f = "";
+    if (this.stunTime > 0 && this.ice) f = "hue-rotate(170deg) saturate(1.6) brightness(1.25)";   // 블루베리: 꽁꽁
+    else if (this.stunTime > 0) f = "sepia(0.8) saturate(2) brightness(1.1)";
+    else if (this.slowTime > 0) f = "hue-rotate(180deg) saturate(0.6) brightness(1.1)";
+    else if (this.rage && !this.big && !(this.rageFlash > 0)) f = "sepia(0.7) saturate(2.6) hue-rotate(300deg) brightness(1.08)";   // 성난 일반 몹: 분홍빛
+    else if (this.rageFlash > 0) { const r = Math.ceil(this.rageFlash * 10) / 10; f = `sepia(${r}) saturate(${1 + r * 3}) hue-rotate(-${r * 40}deg)`; }
+    ctx.drawImage(f ? tinted(im, f) : im, this.pos.x - w / 2, this.pos.y - h / 2, w, h);   /* 색 바꾼 그림은 한 번 만들어 두고 다시 쓴다 (ctx.filter는 폰에서 매우 느림) */
     if (this.vulnTime > 0) { ctx.strokeStyle = "rgba(191,140,255,0.8)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(this.pos.x, this.pos.y, Math.abs(this.barY) * 0.55, 0, 7); ctx.stroke(); }
     if (this.burnTime > 0) { ctx.fillStyle = "rgba(255,120,30,0.95)"; ctx.beginPath(); ctx.arc(this.pos.x - 18, this.pos.y + this.barY - 4, 5, 0, 7); ctx.fill(); }
     if (this.poisonTime > 0) { ctx.fillStyle = "rgba(140,230,51,0.95)"; ctx.beginPath(); ctx.arc(this.pos.x + 18, this.pos.y + this.barY - 4, 5, 0, 7); ctx.fill(); }
@@ -581,6 +581,15 @@ function toggleFarmer() {
 // 노란 숫자 그림. 작게 나와 톡 커졌다가(0.15초) 제 크기로, 위로 살짝 떠오르다가 작아지며 사라진다 (0.75초).
 let dmgNums = [];
 // e: 맞은 몬스터. 살아 있는 동안 같이 움직여서 늘 그 몬스터 체력바 위에 있다
+/* 색 바꾼 그림 보관함: 그림마다·색마다 한 번만 만든다 */
+const _tint = new WeakMap();
+function tinted(im, f) {
+  if (!im || !im.naturalWidth) return im;
+  let m = _tint.get(im); if (!m) { m = new Map(); _tint.set(im, m); }
+  let c = m.get(f);
+  if (!c) { c = document.createElement("canvas"); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext("2d"); g.filter = f; g.drawImage(im, 0, 0); m.set(f, c); }
+  return c;
+}
 function addDmgNum(x, y, a, e, crit) { const nx = x + (Math.random() - 0.5) * 16 * S; dmgNums.push({ x: nx, y, v: Math.max(1, Math.round(a)), t: 0, e, crit, ox: e ? nx - e.pos.x : 0, oy: e ? y - e.pos.y : 0 }); }
 function stepDmgNums(dt) {
   dmgNums.forEach(n => { n.t += dt; if (n.e && !n.e.done && enemies.includes(n.e)) { n.x = n.e.pos.x + n.ox; n.y = n.e.pos.y + n.oy; } });
@@ -595,8 +604,8 @@ function drawDmgNums() {
     const big = Math.max(0.9, Math.min(1.4, 0.9 + n.v / 40)), h = 26 * S * s * big * (n.crit ? 1.55 : 1), y = n.y - h / 2 - 16 * S - 12 * S * (1 - Math.pow(1 - t / 0.75, 2));   /* 숫자 아랫면이 체력바보다 16px 위: 체력바·남은 체력이 가려지지 않게 */
     const ims = String(n.v).split("").map(c => IMG["dmg_" + c]), ws = ims.map(im => im.naturalWidth * h / im.naturalHeight);
     let x = n.x - (ws.reduce((p, w) => p + w - h * 0.12, 0)) / 2;
-    ctx.save(); ctx.globalAlpha = a; if (n.crit) { ctx.shadowColor = hasHidden("h3") ? "rgba(200,120,255,1)" : "rgba(255,40,20,1)"; ctx.shadowBlur = 10; ctx.filter = "hue-rotate(-25deg) saturate(1.6)"; }   // 치명타: 크고 붉게
-    ims.forEach((im, i) => { ctx.drawImage(im, x, y - h / 2, ws[i], h); x += ws[i] - h * 0.12; });
+    ctx.save(); ctx.globalAlpha = a; if (n.crit) { ctx.shadowColor = hasHidden("h3") ? "rgba(200,120,255,1)" : "rgba(255,40,20,1)"; ctx.shadowBlur = 10; }   // 치명타: 크고 붉게
+    ims.forEach((im, i) => { ctx.drawImage(n.crit ? tinted(im, "hue-rotate(-25deg) saturate(1.6)") : im, x, y - h / 2, ws[i], h); x += ws[i] - h * 0.12; });
     ctx.restore();
   }
 }
@@ -1220,10 +1229,10 @@ function drawGame() {
     if (sec >= 1) {
       const h = 46 * sc, txt = String(sec), ims = [...txt].map(c => IMG["wxl_" + c]);
       let w = ims.reduce((a, im) => a + im.naturalWidth * h / im.naturalHeight - h * 0.06, 0), x = FARMER.x + FARMER.w / 2 - w / 2, y = FARMER.y - 6 - h;
-      if (sec <= WARN_SEC) ctx.filter = "sepia(1) saturate(6) hue-rotate(-40deg) brightness(0.95)";   // 10초부터 빨갛게
+      const wf = sec <= WARN_SEC ? "sepia(1) saturate(6) hue-rotate(-40deg) brightness(0.95)" : "";   // 10초부터 빨갛게
       ctx.globalAlpha = 0.5 + 0.5 * farmerVis;
-      for (const im of ims) { const dw = im.naturalWidth * h / im.naturalHeight; ctx.drawImage(im, x, y, dw, h); x += dw - h * 0.06; }
-      ctx.globalAlpha = 1; ctx.filter = "none";
+      for (const im of ims) { const dw = im.naturalWidth * h / im.naturalHeight; ctx.drawImage(wf ? tinted(im, wf) : im, x, y, dw, h); x += dw - h * 0.06; }
+      ctx.globalAlpha = 1;
     }
   } else if (phase === "wave" || gameOver) cntSec = -1;
   if (talking) {
@@ -1265,7 +1274,7 @@ function drawGame() {
   for (let i = Math.min(deck.length, 5); i < 5; i++)   // 이번 스테이지에 안 쓰는 칸: 흐린 빈 홈 + 작은 자물쇠
     img("card_locked", CARD_X[i] * PS, PANEL_TOP + 57 * PS, SZ.card_empty[0] * PS, SZ.card_empty[1] * PS);
   const startOn = gameOver || phase === "ready";
-  ctx.filter = startOn ? "none" : "brightness(0.6) saturate(0.6)"; img("btn_start", BTN.start.x, BTN.start.y, BTN.start.w, BTN.start.h); ctx.filter = "none";
+  ctx.drawImage(startOn ? IMG.btn_start : tinted(IMG.btn_start, "brightness(0.6) saturate(0.6)"), BTN.start.x, BTN.start.y, BTN.start.w, BTN.start.h);
   drawSpeedBtn();
   img("btn_pause", BTN.pause.x, BTN.pause.y, BTN.pause.w, BTN.pause.h);
   // 알림 띠
@@ -1362,7 +1371,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.47";
+const VERSION = "1.48";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
