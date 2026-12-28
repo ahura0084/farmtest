@@ -420,7 +420,7 @@ class Enemy {
     }
     if (this.progress >= this.path.total) { this.done = true; onLeak(this); }
   }
-  damage(a, crit) { if (!this.alive()) return false; a *= farmerTrait("damage_mult", 1); if (this.vulnTime > 0) a *= 1 + this.vuln / 100; if (this.flying) a *= farmerTrait("air_damage_mult", 1); this.hp -= a; if (this.big) bigBossPay(this); addDmgNum(this.pos.x, this.pos.y + this.barY - 14 * S, a, this, crit); if (this.hp <= 0) { this.done = true; Sound.sfx("monster_die"); if (this.big) bossStar(this.big.round); const fev = hasHidden("h2") ? FEVER_GOLD : 1; addGold(Math.round((this.isBoss ? BOSS_GOLD : KILL_GOLD) * farmerTrait("kill_gold_mult", 1) * fev)); if (fev > 1) fx.coins.push({ x: this.pos.x, y: this.pos.y, t: 0 }); return true; } return false; }   // 일반 1, 돼지 보스 5
+  damage(a, crit) { if (!this.alive()) return false; a *= farmerTrait("damage_mult", 1); if (this.vulnTime > 0) a *= 1 + this.vuln / 100; if (this.flying) a *= farmerTrait("air_damage_mult", 1); this.hp -= a; if (this.big) bigBossPay(this); addDmgNum(this.pos.x, this.pos.y + this.barY - 14 * S, a, this, crit); if (this.hp <= 0) { this.done = true; Sound.sfx("monster_die"); if (this.big) { markPig(stageIdx, this.big.round, this.rage); bossStar(this.big.round); } const fev = hasHidden("h2") ? FEVER_GOLD : 1; addGold(Math.round((this.isBoss ? BOSS_GOLD : KILL_GOLD) * farmerTrait("kill_gold_mult", 1) * fev)); if (fev > 1) fx.coins.push({ x: this.pos.x, y: this.pos.y, t: 0 }); return true; } return false; }   // 일반 1, 돼지 보스 5
   stun(t) { if (this.big) t *= BIG_STUN; if (this.rage) t *= RAGE_STUN; this.stunTime = Math.max(this.stunTime, t); }   // 큰 보스는 기절 절반
   vulnerable(pct, t) { this.vuln = this.vulnTime > 0 ? Math.max(this.vuln, pct) : pct; this.vulnTime = Math.max(this.vulnTime, t); }   // 마늘
   poison(dps, t) { this.poisonDps = this.poisonTime > 0 ? Math.max(this.poisonDps, dps) : dps; this.poisonTime = Math.max(this.poisonTime, t); }   // 레몬
@@ -635,6 +635,7 @@ function bossStar(r) {
 function endStageWin(stars, full) {
   const got = Math.round(STAGE_CLEAR_GOLD[Math.min(stageIdx, STAGE_CLEAR_GOLD.length - 1)] * farmerTrait("clear_gold_mult", 1)); addGold(got);   // 1스테이지 100, 2스테이지 200, 3스테이지 300, 4스테이지 400
   markCleared(stageIdx, stars, full ? runTime : -1);
+  if (full) submitRank(stageIdx);   // 50라운드까지 다 깼다: 최단 시간 올리기
   Sound.sfx("stage_clear"); gameOver = true; cleared = true; enemies = []; projectiles = [];
   openResult(true, stars, got);
 }
@@ -1254,7 +1255,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.13";
+const VERSION = "1.14";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -1338,6 +1339,145 @@ function drawGauge(cx, y) {
   cardText(Math.floor(d.shown * 100) + "%", cx, y + h / 2 + 1, 26, "rgb(255,252,236)", "rgb(30,50,10)", 6);
 }
 
+// ---------- 온라인 랭킹 (Supabase farm_ranking) ----------
+// 한 줄 = 한 사람(기기·저장 칸) × 한 스테이지. 최단 시간(50라운드까지 다 깼을 때, 실제 시간)과 잡은 돼지(30·40·50R 보스, 성난 돼지)
+const RANK_API = "https://dbgqbssnimyybvtoxkgb.supabase.co/rest/v1", RANK_KEY = "sb_publishable_ncPx_Iz1AbEsAzj2X5-A2Q_VnxRIE70";
+const PIG_ROUND = { 30: 0, 40: 1, 50: 2 };
+function rankUid() {
+  if (!save.uid) { const a = new Uint8Array(16); crypto.getRandomValues(a); save.uid = Array.from(a, b => b.toString(16).padStart(2, "0")).join(""); writeSave(); }
+  return save.uid;
+}
+function myPigs(i) { if (!save.pigs) save.pigs = [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]]; return save.pigs[i]; }
+function markPig(i, round, rage) {   // 큰 보스를 잡았다: 저장하고 바로 올린다
+  const pg = myPigs(i), k = PIG_ROUND[round]; if (k === undefined) return;
+  pg[k] = 1; if (rage) pg[3] = 1; writeSave(); submitRank(i);
+}
+function submitRank(i) {
+  if (!save.farmer) return;
+  const pg = myPigs(i), t = save.bestTimes && save.bestTimes[i] > 0 ? save.bestTimes[i] : null;
+  const body = { p_uid: rankUid(), p_stage: i + 1, p_name: (save.farmerName || "농부").slice(0, 12), p_farmer: save.farmer, p_time: t,
+    p_boss30: !!pg[0], p_boss40: !!pg[1], p_boss50: !!pg[2], p_rage: !!pg[3] };
+  rankData[i] = null;
+  try { fetch(RANK_API + "/rpc/submit_farm_record", { method: "POST", headers: { apikey: RANK_KEY, "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {}); } catch (e) {}
+}
+let rankOpen = false, rankTab = 0, rankScroll = 0, rankData = [null, null, null, null];   // rankData[i] = { rows, err, loading }
+const RANK_BTN = { x: 572, y: 22, w: 128, h: 62 };
+const RP = { x: 36, y: 150, w: 648, h: 990 }, RANK_ROW = 86, RANK_LIST = { x: 62, y: 340, w: 596, h: 602 };
+const pigCount = r => (r.boss30 ? 1 : 0) + (r.boss40 ? 1 : 0) + (r.boss50 ? 1 : 0) + (r.rage ? 1 : 0);
+function rankCmp(a, b) {   // 빠른 시간 → (시간 없으면) 잡은 돼지 많은 순 → 먼저 세운 순
+  const ta = a.best_time ?? Infinity, tb = b.best_time ?? Infinity;
+  if (ta !== tb) return ta - tb;
+  const pa = pigCount(a), pb = pigCount(b); if (pa !== pb) return pb - pa;
+  return String(a.updated_at || "").localeCompare(String(b.updated_at || ""));
+}
+function loadRanking(i) {
+  rankData[i] = { rows: [], loading: true };
+  const q = `${RANK_API}/farm_ranking?select=name,farmer,best_time,boss30,boss40,boss50,rage,updated_at&stage=eq.${i + 1}&limit=500`;
+  fetch(q, { headers: { apikey: RANK_KEY } }).then(r => { if (!r.ok) throw r.status; return r.json(); })
+    .then(rows => { rows.sort(rankCmp); rankData[i] = { rows }; })
+    .catch(() => { rankData[i] = { rows: [], err: true }; });
+}
+function openRanking() { rankOpen = true; rankTab = 0; rankScroll = 0; rankData = [null, null, null, null]; loadRanking(0); }
+function rankMaxScroll() { const d = rankData[rankTab]; return Math.max(0, (d ? d.rows.length : 0) * RANK_ROW - RANK_LIST.h); }
+function rankTap(p) {
+  const cx = RP.x + RP.w - 14, cy = RP.y - 8;
+  if ((p.x - cx) ** 2 + (p.y - cy) ** 2 < 40 * 40 || !hit(p, { x: RP.x, y: RP.y - 50, w: RP.w, h: RP.h + 50 })) { Sound.sfx("ui_tap"); rankOpen = false; return; }
+  const tw = (RP.w - 60) / 4;
+  for (let i = 0; i < 4; i++) if (hit(p, { x: RP.x + 30 + i * tw, y: RP.y + 58, w: tw, h: 64 })) {
+    if (i !== rankTab) { Sound.sfx("ui_tap"); rankTab = i; rankScroll = 0; if (!rankData[i]) loadRanking(i); }
+    return;
+  }
+}
+function fmtTime(t) { if (!(t > 0)) return ""; const m = Math.floor(t / 60), sec = t - m * 60; return `${m}:${sec.toFixed(2).padStart(5, "0")}`; }
+function leftText(s, x, y, sz, fill, oc, ow) { ctx.font = `${sz}px SignFont, sans-serif`; cardText(s, x + ctx.measureText(s).width / 2, y, sz, fill, oc, ow); }
+function rrect(x, y, w, h, r, fill, stroke, lw) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.lineWidth = lw; ctx.strokeStyle = stroke; ctx.stroke(); } }
+function drawFace(f, x, y, sz, ring) {
+  const im = IMG["fm_card_" + f];
+  ctx.save(); ctx.beginPath(); ctx.arc(x + sz / 2, y + sz / 2, sz / 2, 0, 7); ctx.clip();
+  if (im) { const kx = im.naturalWidth / 329, ky = im.naturalHeight / 304; ctx.drawImage(im, 100 * kx, 38 * ky, 130 * kx, 130 * ky, x, y, sz, sz); }
+  else { ctx.fillStyle = "#8a5a2c"; ctx.fill(); }
+  ctx.restore(); ctx.lineWidth = 3; ctx.strokeStyle = ring; ctx.beginPath(); ctx.arc(x + sz / 2, y + sz / 2, sz / 2, 0, 7); ctx.stroke();
+}
+function drawPigIcons(r, x, cy) {   // 30R · 40R · 50R 보스, 성난 돼지 (못 잡으면 회색)
+  const on = [r.boss30, r.boss40, r.boss50, r.rage];
+  for (let k = 0; k < 4; k++) {
+    const rage = k === 3, im = IMG[rage ? "m_pig_rage_down_0" : "m_pig_down_0"]; if (!im) continue;
+    const bb = rage ? [46 / 213, 10 / 156, 119 / 213, 143 / 156] : [26 / 142, 7 / 104, 89 / 142, 95 / 104];
+    const sw = im.naturalWidth * bb[2], sh = im.naturalHeight * bb[3], sz = rage ? 40 : 36, kk = sz / Math.max(sw, sh), w = sw * kk, h = sh * kk;
+    ctx.save(); if (!on[k]) { ctx.filter = "grayscale(1) brightness(0.55)"; ctx.globalAlpha = 0.6; }
+    ctx.drawImage(im, im.naturalWidth * bb[0], im.naturalHeight * bb[1], sw, sh, x + k * 36 + 16 - w / 2, cy - h / 2, w, h);
+    ctx.restore();
+  }
+}
+function drawRankRow(r, rank, x, y, w, h, mine) {
+  const cy = y + h / 2;
+  if (mine) rrect(x, y, w, h, 18, "#3c6e28", "#aaf078", 4);
+  else rrect(x, y, w, h, 18, rank % 2 ? "#966032" : "#8a582c", rank === 1 ? "#ffdc8c" : null, 3);
+  const MEDAL = ["#ffc828", "#cdd2dc", "#d68c46"];
+  if (mine) { cardText("내 기록", x + 66, cy - 17, 20, "rgb(210,255,180)", "rgb(20,50,10)", 3); cardText(rank > 0 ? rank + "위" : "-", x + 66, cy + 15, 30, "#fff", "rgb(20,50,10)", 4); }
+  else if (rank <= 3) { ctx.beginPath(); ctx.arc(x + 44, cy, 24, 0, 7); ctx.fillStyle = MEDAL[rank - 1]; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = "#5a320a"; ctx.stroke(); cardText(String(rank), x + 44, cy + 1, 28, "#fff", "rgb(90,50,10)", 4); }
+  else cardText(String(rank), x + 44, cy + 1, 30, "rgb(255,240,210)", "rgb(60,30,10)", 4);
+  const fx = mine ? x + 124 : x + 92;
+  drawFace(r.farmer, fx, cy - 29, 58, mine ? "#c8ffaa" : "#ffe296");
+  leftText(fitName(r.name), fx + 72, cy + 1, 28, mine ? "rgb(255,255,240)" : "rgb(255,246,224)", mine ? "rgb(20,50,10)" : "rgb(60,30,10)", 4);
+  if (r.best_time > 0) cardText(fmtTime(r.best_time), RP.x + 400, cy + 1, 30, mine ? "rgb(255,240,140)" : "rgb(255,236,120)", mine ? "rgb(20,50,10)" : "rgb(70,35,8)", 4);
+  else cardText("기록 없음", RP.x + 400, cy + 1, 24, "rgb(205,175,135)", "rgb(60,30,10)", 3);
+  drawPigIcons(r, RP.x + 480, cy);
+}
+function fitName(n) { n = String(n || ""); ctx.font = "28px SignFont, sans-serif"; while (n.length > 1 && ctx.measureText(n).width > 150) n = n.slice(0, -1); return n; }
+function drawRankButton() {
+  const b = RANK_BTN;
+  ctx.save(); ctx.shadowColor = "rgba(0,0,0,0.35)"; ctx.shadowBlur = 6; ctx.shadowOffsetY = 4; rrect(b.x, b.y, b.w, b.h, 16, "#965c2e"); ctx.restore();
+  rrect(b.x, b.y, b.w, b.h, 16, null, "#ffd678", 4); rrect(b.x + 6, b.y + 6, b.w - 12, 12, 6, "#b47842");
+  const cx = b.x + 30, cy = b.y + 31;
+  ctx.beginPath(); [[-14, 10], [-16, -9], [-7, 0], [0, -13], [7, 0], [16, -9], [14, 10]].forEach(([dx, dy], i) => i ? ctx.lineTo(cx + dx, cy + dy) : ctx.moveTo(cx + dx, cy + dy)); ctx.closePath();
+  ctx.fillStyle = "#ffce3c"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#783c0a"; ctx.stroke();
+  cardText("랭킹", b.x + 80, cy + 1, 28, "rgb(255,244,214)", "rgb(70,35,10)", 4);
+}
+function drawRanking() {
+  const { x: px, y: py, w: pw, h: ph } = RP;
+  ctx.fillStyle = "rgba(20,10,4,0.6)"; ctx.fillRect(0, 0, VW, VH);
+  ctx.save(); ctx.shadowColor = "rgba(0,0,0,0.55)"; ctx.shadowBlur = 14; ctx.shadowOffsetY = 10; rrect(px, py, pw, ph, 30, "#40220e"); ctx.restore();
+  rrect(px, py, pw, ph, 30, null, "#ffd26e", 5); rrect(px + 14, py + 14, pw - 28, ph - 28, 22, "#7a4a24");
+  ctx.strokeStyle = "#6c401e"; ctx.lineWidth = 2; for (let k = 0; k < 12; k++) { const y = py + 40 + k * 80; ctx.beginPath(); ctx.moveTo(px + 24, y); ctx.lineTo(px + pw - 24, y); ctx.stroke(); }
+  rrect(VW / 2 - 170, py - 46, 340, 86, 24, "#aa1e1a", "#ffd678", 5);
+  cardText("농장 랭킹", VW / 2, py - 3, 46, "rgb(255,240,190)", "rgb(70,10,8)", 7);
+  const cxx = px + pw - 14, cyy = py - 8; ctx.beginPath(); ctx.arc(cxx, cyy, 30, 0, 7); ctx.fillStyle = "#c83228"; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = "#ffd678"; ctx.stroke();
+  cardText("X", cxx, cyy + 1, 32, "#fff", "rgb(90,10,10)", 4);
+  const tw = (pw - 60) / 4;
+  for (let i = 0; i < 4; i++) {
+    const x0 = px + 30 + i * tw, sel = i === rankTab;
+    rrect(x0 + 4, py + 62, tw - 8, 56, 16, sel ? "#ffc446" : "#583418", sel ? "#ffe8a0" : "#966438", 3);
+    cardText(`${i + 1}스테이지`, x0 + tw / 2, py + 91, 24, sel ? "rgb(90,40,6)" : "rgb(230,200,160)", sel ? "rgb(255,240,200)" : "rgb(50,25,8)", sel ? 2 : 3);
+  }
+  const hy = py + 150;
+  [["순위", px + 70], ["농부", px + 230], ["최단 시간", px + 400], ["잡은 돼지", px + 548]].forEach(([t, x]) => cardText(t, x, hy, 22, "rgb(255,226,150)", "rgb(50,25,8)", 3));
+  ctx.strokeStyle = "#be8c50"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px + 30, hy + 22); ctx.lineTo(px + pw - 30, hy + 22); ctx.stroke();
+  const d = rankData[rankTab], L = RANK_LIST;
+  if (!d || d.loading) cardText("불러오는 중...", VW / 2, L.y + 120, 30, "rgb(255,236,200)", "rgb(50,25,8)", 4);
+  else if (d.err) { cardText("랭킹을 불러오지 못했어요", VW / 2, L.y + 110, 30, "rgb(255,210,190)", "rgb(60,15,8)", 4); cardText("인터넷 연결을 확인해 주세요", VW / 2, L.y + 155, 24, "rgb(230,200,160)", "rgb(50,25,8)", 3); }
+  else if (!d.rows.length) cardText("아직 기록이 없어요. 첫 1등이 되어 보세요!", VW / 2, L.y + 120, 26, "rgb(255,236,200)", "rgb(50,25,8)", 4);
+  else {
+    rankScroll = Math.min(rankScroll, rankMaxScroll());
+    ctx.save(); ctx.beginPath(); ctx.rect(L.x - 6, L.y - 4, L.w + 12, L.h - 6); ctx.clip();
+    const first = Math.max(0, Math.floor(rankScroll / RANK_ROW)), last = Math.min(d.rows.length, first + Math.ceil(L.h / RANK_ROW) + 1);
+    for (let n = first; n < last; n++) drawRankRow(d.rows[n], n + 1, L.x, L.y + n * RANK_ROW - rankScroll, L.w, RANK_ROW - 10, false);
+    ctx.restore();
+    if (rankMaxScroll() > 0) { const th = L.h * L.h / (d.rows.length * RANK_ROW), ty = L.y + (L.h - th) * rankScroll / rankMaxScroll(); rrect(L.x + L.w + 8, ty, 6, th, 3, "rgba(255,226,150,0.6)"); }
+  }
+  const ly = L.y + L.h + 10;
+  cardText("돼지:  30R · 40R · 50R 보스   /   성난 돼지      (회색 = 아직 못 잡음)", VW / 2, ly, 19, "rgb(255,226,170)", "rgb(50,25,8)", 3);
+  cardText("최단 시간은 50라운드까지 다 깼을 때만 기록돼요", VW / 2, ly + 32, 19, "rgb(230,200,160)", "rgb(50,25,8)", 3);
+  // 내 기록 (지금 고른 저장 칸)
+  const my = ly + 62;
+  if (save.farmer) {
+    const pg = myPigs(rankTab), t = save.bestTimes && save.bestTimes[rankTab] > 0 ? save.bestTimes[rankTab] : null;
+    const me = { name: save.farmerName || "농부", farmer: save.farmer, best_time: t, boss30: !!pg[0], boss40: !!pg[1], boss50: !!pg[2], rage: !!pg[3], updated_at: "" };
+    let rank = -1;
+    if (d && d.rows && (t || pigCount(me))) rank = 1 + d.rows.filter(r => rankCmp(r, me) < 0 && !(r.name === me.name && r.farmer === me.farmer && r.best_time === me.best_time && pigCount(r) === pigCount(me))).length;
+    drawRankRow(me, rank, px + 26, my, pw - 52, 96, true);
+  } else cardText("농장을 시작하면 내 기록이 여기에 나와요", VW / 2, my + 48, 24, "rgb(230,200,160)", "rgb(50,25,8)", 3);
+}
 function drawTitle() {
   ctx.clearRect(0, 0, VW, VH);
   img("title_main", 0, yOff, bs[0] * S, bs[1] * S);
@@ -1346,6 +1486,8 @@ function drawTitle() {
   if (playDown) ctx.filter = "brightness(0.85)";
   ctx.drawImage(IMG.title_play, -r.w / 2, -r.h / 2, r.w, r.h); ctx.restore(); ctx.filter = "none";
   drawVersion();
+  drawRankButton();
+  if (rankOpen) drawRanking();
   drawToast(T_PLAY.y - 120);
   stepDownload(1 / 60); drawUpdate(1 / 60);
 }
@@ -1941,6 +2083,11 @@ canvas.addEventListener("pointermove", ev => {
     if (down.dragged) heroScroll = Math.max(0, Math.min(heroMaxScroll(), down.hs - (p.y - down.p.y) / S));
     return;
   }
+  if (screen === "title" && rankOpen && hit(down.p, RANK_LIST)) {
+    if (!down.dragged && Math.abs(p.y - down.p.y) > 12) { down.dragged = true; down.rs = rankScroll; }
+    if (down.dragged) rankScroll = Math.max(0, Math.min(rankMaxScroll(), down.rs - (p.y - down.p.y)));
+    return;
+  }
   if (screen !== "deck") return;
   if (hit(down.p, sc(dkMyArea())) && Math.abs(p.x - down.p.x) > 12) {
     down.dragged = true; myScroll = Math.max(0, Math.min(myMaxScroll(), down.scroll - (p.x - down.p.x) / S));
@@ -1954,6 +2101,8 @@ canvas.addEventListener("pointerup", ev => {
 function onTap(p) {
   if (screen === "title") {
     if (updateTap(p)) return;
+    if (rankOpen) { rankTap(p); return; }
+    if (hit(p, pad(RANK_BTN))) { Sound.sfx("ui_tap"); openRanking(); return; }
     if (hit(p, pad(T_PLAY))) { Sound.sfx("ui_tap"); playDown = true; setTimeout(() => { playDown = false; openFarmer("slots"); }, 120); }   // PLAY → 농장 목록 (저장 칸 4개)
     else if (hit(p, pad(T_HEROES))) { Sound.sfx("ui_tap"); backTo = "title"; screen = "heroes"; heroScroll = 0; heroPopup = -1; }
     else if (hit(p, pad(T_SHOP))) { Sound.sfx("ui_tap"); backTo = "title"; screen = "shop"; shopResult = null; }
@@ -2151,7 +2300,7 @@ function loop(t) {
 }
 const ff = new FontFace("SignFont", `url(${B.font})`);
 ff.load().then(f => document.fonts.add(f)).catch(() => {}).finally(() => loadImages(() => { fit(); bounceT = 0; requestAnimationFrame(loop); }));
-window.FD_DEBUG = { enrage, set infoCell(v) { infoCell = v; infoT = 0; }, get towers() { return towers; }, get runStars() { return runStars; }, makeBigBoss, spawnBoss(r) { const e = new Enemy("pig", 12); e.isBoss = true; makeBigBoss(e, r); enemies.push(e); return e; }, set updateTo(v) { updateTo = v; updT = 0; }, set updDl(v) { updDl = v; }, get updDl() { return updDl; }, VERSION, get bonus() { return bonus; }, get bonusPick() { return bonusPick; }, openBonusPick, chooseBonus, bonusTap, useUltimate, set waveNumber(v) { waveNumber = v; }, get speed() { return speed; }, get lives() { return lives; }, critChance, bonusMult, onLeak, ultRect, bonusCardRect, get enemies() { return enemies; }, openResult(w, s, g) { openResult(w, s, g); }, resultTap, get resultPop() { return resultPop; }, set lives(v) { lives = v; }, geom() { return { farmer: FARMER, cell, start: startCell, sc: center(startCell) }; }, centerOf(c) { return center(c); }, hideFarmer() { IMG.farmer = new Image(); }, clearWithered() { withered.clear(); blocked.clear(); }, openFarmer, get SLOTS() { return SLOTS; }, selectSlot, deleteSlot, set fmSlot(v) { fmSlot = v; }, farmerTap, get fm() { return { fmMode, fmSel, fmName, fmDialog }; }, set fmName(v) { fmName = v; }, level, xpProgress, cardXp, addCard, startWave() { startWave(); }, startGame(d) { deck = d; screen = "game"; speed = 1; loadStage(0); }, set runStage(v) { runStage = v; }, get need() { return need(); }, endWaveNow() { waveNumber = CLEAR_WAVES; endWave(); }, get save() { return save; }, addGold, buyCards, set screen(v) { screen = v; }, get removals() { return removals; }, villageTap, goVillage, set villageUnlock(v) { villageUnlock = v; }, heroesTap, set heroScroll(v) { heroScroll = v; },
+window.FD_DEBUG = { openRanking, set rankData(v) { rankData = v; }, get rankData() { return rankData; }, rankCmp, markPig, submitRank, set rankTab(v) { rankTab = v; }, set rankScroll(v) { rankScroll = v; }, enrage, set infoCell(v) { infoCell = v; infoT = 0; }, get towers() { return towers; }, get runStars() { return runStars; }, makeBigBoss, spawnBoss(r) { const e = new Enemy("pig", 12); e.isBoss = true; makeBigBoss(e, r); enemies.push(e); return e; }, set updateTo(v) { updateTo = v; updT = 0; }, set updDl(v) { updDl = v; }, get updDl() { return updDl; }, VERSION, get bonus() { return bonus; }, get bonusPick() { return bonusPick; }, openBonusPick, chooseBonus, bonusTap, useUltimate, set waveNumber(v) { waveNumber = v; }, get speed() { return speed; }, get lives() { return lives; }, critChance, bonusMult, onLeak, ultRect, bonusCardRect, get enemies() { return enemies; }, openResult(w, s, g) { openResult(w, s, g); }, resultTap, get resultPop() { return resultPop; }, set lives(v) { lives = v; }, geom() { return { farmer: FARMER, cell, start: startCell, sc: center(startCell) }; }, centerOf(c) { return center(c); }, hideFarmer() { IMG.farmer = new Image(); }, clearWithered() { withered.clear(); blocked.clear(); }, openFarmer, get SLOTS() { return SLOTS; }, selectSlot, deleteSlot, set fmSlot(v) { fmSlot = v; }, farmerTap, get fm() { return { fmMode, fmSel, fmName, fmDialog }; }, set fmName(v) { fmName = v; }, level, xpProgress, cardXp, addCard, startWave() { startWave(); }, startGame(d) { deck = d; screen = "game"; speed = 1; loadStage(0); }, set runStage(v) { runStage = v; }, get need() { return need(); }, endWaveNow() { waveNumber = CLEAR_WAVES; endWave(); }, get save() { return save; }, addGold, buyCards, set screen(v) { screen = v; }, get removals() { return removals; }, villageTap, goVillage, set villageUnlock(v) { villageUnlock = v; }, heroesTap, set heroScroll(v) { heroScroll = v; },
   get screen() { return screen; }, set screen(v) { screen = v; }, get phase() { return phase; }, get lives() { return lives; }, set lives(v) { lives = v; },
   get wave() { return waveNumber; }, get enemies() { return enemies; }, get towers() { return towers; }, get withered() { return withered; },
   get pending() { return pending; }, set selectLeft(v) { selectLeft = v; }, get selectLeft() { return selectLeft; }, set speed(v) { speed = v; }, get selected() { return selected; },
