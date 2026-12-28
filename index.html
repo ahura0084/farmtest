@@ -1330,7 +1330,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.26";
+const VERSION = "1.27";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -1891,8 +1891,12 @@ function drawCardCount(id, r) {
   const c = cardProgress(id); if (!c) return;
   const txt = c.max ? "MAX" : `${c.dup}/${c.need}`, w = c.max ? 64 : 76, h = 26, x = r.x + r.w / 2 - w / 2, y = r.y + r.h - h * 0.55;
   ctx.fillStyle = c.max ? "#c8961e" : "rgba(40,22,8,0.85)"; ctx.beginPath(); ctx.roundRect(x, y, w, h, 13); ctx.fill();
-  ctx.lineWidth = 2; ctx.strokeStyle = "#ffd678"; ctx.stroke();
-  if (!c.max) { ctx.fillStyle = "#6ad048"; ctx.beginPath(); ctx.roundRect(x + 3, y + h - 6, Math.max(4, (w - 6) * c.dup / c.need), 3, 2); ctx.fill(); }
+  if (!c.max) {   // 모은 만큼 판 안이 초록으로 찬다
+    ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, w, h, 13); ctx.clip();
+    ctx.fillStyle = "#4fa83a"; ctx.fillRect(x, y, w * c.dup / c.need, h);
+    ctx.fillStyle = "rgba(255,255,255,0.18)"; ctx.fillRect(x, y + 2, w * c.dup / c.need, h * 0.35); ctx.restore();
+  }
+  ctx.lineWidth = 2; ctx.strokeStyle = "#ffd678"; ctx.beginPath(); ctx.roundRect(x, y, w, h, 13); ctx.stroke();
   cardText(txt, x + w / 2, y + h / 2, 18, "rgb(255,246,214)", "rgb(50,25,8)", 3);
 }
 function heroesTap(p) {
