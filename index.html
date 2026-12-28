@@ -1330,7 +1330,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.25";
+const VERSION = "1.26";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -1860,7 +1860,7 @@ function drawHeroes() {
   ctx.clearRect(0, 0, VW, VH);
   img("heroes_bg", 0, 0, 756 * S, 1344 * S);
   ctx.save(); ctx.beginPath(); ctx.rect(0, H_TOP * S, VW, VH - H_TOP * S); ctx.clip();
-  HEROES.forEach((h, i) => { const r = heroRect(i); fitDraw(heroImg(h[0]), r); drawStars(heroImg(h[0]), r, starCount(h[0])); });
+  HEROES.forEach((h, i) => { const r = heroRect(i); fitDraw(heroImg(h[0]), r); drawStars(heroImg(h[0]), r, starCount(h[0])); drawCardCount(h[0], r); });
   ctx.restore();
   const n = HEROES.filter(h => isOwned(h[0])).length;
   // 리본 "ALL (   /18)" 빈자리에 숫자 그림 (가운데 x 384.5, 글자 위 y 173, 글자 높이 21 / 숫자 그림 글자 높이 79, 여백 위 5·좌우 4)
@@ -1872,13 +1872,28 @@ function drawHeroes() {
     ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(0, 0, VW, VH);
     const r = { x: VW / 2 - 150 * S, y: 230 * S, w: 300 * S, h: 444 * S }; fitDraw(heroImg(h[0]), r); drawStars(heroImg(h[0]), r, starCount(h[0]));
     const ty = r.y + r.h + 40;
-    if (have) { signText(h[1], VW / 2, ty, 26); signText(`${h[3]} · ${h[4]}`, VW / 2, ty + 40, 22); }
+    if (have) { signText(h[1], VW / 2, ty, 26); signText(`${h[3]} · ${h[4]}`, VW / 2, ty + 40, 22);
+      const c = cardProgress(h[0]); if (c) signText(c.max ? "★ 최고 단계예요" : `다음 ★까지 ${c.need - c.dup}장 더  (${c.dup}/${c.need})`, VW / 2, ty - 44, 22); }
     else { signText("???", VW / 2, ty, 26); signText("아직 만나지 못한 영웅이에요", VW / 2, ty + 40, 22); }
     HERO_CLOSE.y = ty + 100;
     ctx.fillStyle = "rgb(184,115,56)"; rr(HERO_CLOSE.x, HERO_CLOSE.y, HERO_CLOSE.w, HERO_CLOSE.h, 14); ctx.fill();
     ctx.strokeStyle = "rgb(84,46,18)"; ctx.lineWidth = 4; ctx.stroke();
     signText("닫기", VW / 2, HERO_CLOSE.y + HERO_CLOSE.h / 2, 26);
   }
+}
+// 도감: 같은 카드를 몇 장 모았는지 (★1 → ★2는 5장, ★2 → ★3은 10장)
+function cardProgress(id) {
+  const c = save.cards && save.cards[id]; if (!c) return null;
+  const st = Math.max(1, c.stars | 0); if (st >= MAX_STARS) return { max: true };
+  return { dup: c.dup | 0, need: DUP_NEED[st - 1] };
+}
+function drawCardCount(id, r) {
+  const c = cardProgress(id); if (!c) return;
+  const txt = c.max ? "MAX" : `${c.dup}/${c.need}`, w = c.max ? 64 : 76, h = 26, x = r.x + r.w / 2 - w / 2, y = r.y + r.h - h * 0.55;
+  ctx.fillStyle = c.max ? "#c8961e" : "rgba(40,22,8,0.85)"; ctx.beginPath(); ctx.roundRect(x, y, w, h, 13); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = "#ffd678"; ctx.stroke();
+  if (!c.max) { ctx.fillStyle = "#6ad048"; ctx.beginPath(); ctx.roundRect(x + 3, y + h - 6, Math.max(4, (w - 6) * c.dup / c.need), 3, 2); ctx.fill(); }
+  cardText(txt, x + w / 2, y + h / 2, 18, "rgb(255,246,214)", "rgb(50,25,8)", 3);
 }
 function heroesTap(p) {
   if (heroPopup >= 0) { Sound.sfx("ui_tap"); heroPopup = -1; return; }
