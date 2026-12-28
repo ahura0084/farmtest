@@ -823,7 +823,9 @@ function drawTowerInfo() {
   ctx.restore();
 }
 function mergeBtnRect() {
-  if (!mergeCell) return null; const c = center(mergeCell.split(",").map(Number));
+  if (!mergeCell) return null;
+  if (!towers.has(mergeCell) || !canMerge(mergeCell)) { mergeCell = null; return null; }   /* 그사이 타워가 시들거나 없어졌으면 버튼을 닫는다 (딸기가 시들 때 멈추던 문제) */
+  const c = center(mergeCell.split(",").map(Number));
   // 업그레이드 버튼 그림(928x314, 꼬리 끝이 아래 가운데). 꼬리 끝이 타워 머리 위에 오게.
   const w = 230, h = w * 314 / 928; return { x: Math.min(Math.max(c.x - w / 2, 4), VW - w - 4), y: c.y - cell.y * 0.95 - h, w, h };   // 타워 머리보다 위로
 }
@@ -1357,7 +1359,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.43";
+const VERSION = "1.44";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
