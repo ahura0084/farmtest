@@ -664,8 +664,9 @@ function monsterForWave(n) {
   const lastTo = w.blocks.length ? w.blocks[w.blocks.length - 1].to : 0;
   return w.after_cycle[(n - lastTo - 1) % w.after_cycle.length];
 }
+// 스테이지마다 몬스터 체력(보스 포함) 2배씩: 1스테이지 1배, 2스테이지 2배, 3스테이지 4배, 4스테이지 8배
 function buildWave(n) {
-  const w = ST.waves, hpMult = Math.pow(w.hp_growth || 1.08, n - 1), iv = w.interval || 0.9, count = w.count || 10;
+  const w = ST.waves, hpMult = Math.pow(w.hp_growth || 1.08, n - 1) * Math.pow(2, stageIdx), iv = w.interval || 0.9, count = w.count || 10;
   const id = monsterForWave(n), out = [];
   let mobMult = hpMult;   // 일반 몬스터 체력 더하기 (보스는 그대로): 5라운드부터 1.5배, 10라운드부터 2배, 30라운드부터 3배
   (w.mob_hp_boosts || []).forEach(([from, k]) => { if (n >= from) mobMult = hpMult * k; });
@@ -1330,7 +1331,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.30";
+const VERSION = "1.31";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -1834,9 +1835,17 @@ const HEROES = [
 const H_COLX = [52, 220, 388, 556], H_W = 148, H_H = 222, H_GAP = 237, H_TOP = 236;
 let heroScroll = 0, heroPopup = -1;
 const heroMaxScroll = () => Math.max(0, Math.ceil(HEROES.length / 4) * H_GAP + 40 - (1344 - H_TOP));
-const heroImg = (id) => isOwned(id) ? IMG["ph_" + id] : (IMG["ps_" + id] || IMG["ph_" + id]);
+// 도감: 농장(저장 칸)을 바꿔도 모든 농장 중 가장 많이 모은 카드로 보여 준다
+function heroCard(id) {
+  let best = null;
+  for (const sv of [save, ...(SLOTS.slots || [])]) { const c = sv && sv.cards && sv.cards[id]; if (!c) continue;
+    if (!best || (c.stars | 0) > (best.stars | 0) || ((c.stars | 0) === (best.stars | 0) && (c.dup | 0) > (best.dup | 0))) best = c; }
+  return best;
+}
+const heroOwned = (id) => !!heroCard(id);
+const heroImg = (id) => heroOwned(id) ? IMG["ph_" + id] : (IMG["ps_" + id] || IMG["ph_" + id]);
 // 별(업그레이드 단계): 없는 카드 0개, 가진 카드 기본 1개 (STARS에 2~3 넣으면 그만큼)
-const starCount = (id) => isOwned(id) ? Math.max(1, Math.min(3, starsOf(id))) : 0;
+const starCount = (id) => heroOwned(id) ? Math.max(1, Math.min(3, heroCard(id).stars | 0)) : 0;
 // 카드 그림 위 별 자리에 별 막대를 얹는다. 예전 카드(가로 244)는 91%, 새 카드(가로 170)는 83% 높이.
 function drawStars(im, r, n) {
   if (!im) return;
@@ -1862,13 +1871,13 @@ function drawHeroes() {
   ctx.save(); ctx.beginPath(); ctx.rect(0, H_TOP * S, VW, VH - H_TOP * S); ctx.clip();
   HEROES.forEach((h, i) => { const r = heroRect(i); fitDraw(heroImg(h[0]), r); drawStars(heroImg(h[0]), r, starCount(h[0])); drawCardCount(h[0], r); });
   ctx.restore();
-  const n = HEROES.filter(h => isOwned(h[0])).length;
+  const n = HEROES.filter(h => heroOwned(h[0])).length;
   // 리본 "ALL (   /18)" 빈자리에 숫자 그림 (가운데 x 384.5, 글자 위 y 173, 글자 높이 21 / 숫자 그림 글자 높이 79, 여백 위 5·좌우 4)
   { const sc = 21 / 79, ds = String(n).split("").map(c => IMG["rib_" + c]);
     let x = 384.5 - (ds.reduce((t, im) => t + (im.naturalWidth - 8) * sc, 0) + 1.5 * (ds.length - 1)) / 2;
     for (const im of ds) { ctx.drawImage(im, (x - 4 * sc) * S, (173 - 5 * sc) * S, im.naturalWidth * sc * S, im.naturalHeight * sc * S); x += (im.naturalWidth - 8) * sc + 1.5; } }
   if (heroPopup >= 0) {
-    const h = HEROES[heroPopup], have = isOwned(h[0]);
+    const h = HEROES[heroPopup], have = heroOwned(h[0]);
     ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(0, 0, VW, VH);
     const r = { x: VW / 2 - 150 * S, y: 230 * S, w: 300 * S, h: 444 * S }; fitDraw(heroImg(h[0]), r); drawStars(heroImg(h[0]), r, starCount(h[0]));
     const ty = r.y + r.h + 40;
@@ -1883,7 +1892,7 @@ function drawHeroes() {
 }
 // 도감: 같은 카드를 몇 장 모았는지 (★1 → ★2는 5장, ★2 → ★3은 10장)
 function cardProgress(id) {
-  const c = save.cards && save.cards[id]; if (!c) return null;
+  const c = heroCard(id); if (!c) return null;
   const st = Math.max(1, c.stars | 0); if (st >= MAX_STARS) return { max: true };
   return { dup: c.dup | 0, need: DUP_NEED[st - 1] };
 }
@@ -1903,7 +1912,7 @@ function heroesTap(p) {
   if (heroPopup >= 0) { Sound.sfx("ui_tap"); heroPopup = -1; return; }
   if (hit(p, HERO_BACK)) { Sound.sfx("ui_tap"); screen = backTo; return; }
   if (p.y < H_TOP * S) return;
-  for (let i = 0; i < HEROES.length; i++) if (hit(p, heroRect(i))) { heroPopup = i; Sound.sfx(isOwned(HEROES[i][0]) ? "card_pick" : "cant_place"); return; }
+  for (let i = 0; i < HEROES.length; i++) if (hit(p, heroRect(i))) { heroPopup = i; Sound.sfx(heroOwned(HEROES[i][0]) ? "card_pick" : "cant_place"); return; }
 }
 
 // ---------- 농장 상점 ----------
