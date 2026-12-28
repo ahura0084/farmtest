@@ -492,7 +492,7 @@ class Enemy {
     }
     if (this.progress >= this.path.total) { this.done = true; onLeak(this); }
   }
-  damage(a, crit) { if (!this.alive()) return false; a *= farmerTrait("damage_mult", 1); if (this.vulnTime > 0) a *= 1 + this.vuln / 100; if (this.flying) a *= farmerTrait("air_damage_mult", 1); this.hp -= a; if (this.big) bigBossPay(this); addDmgNum(this.pos.x, this.pos.y + this.barY - 14 * S, a, this, crit); if (this.hp <= 0) { this.done = true; Sound.sfx("monster_die"); if (this.big) { markPig(stageIdx, this.big.round, this.rage); bossStar(this.big.round); } const fev = hasHidden("h2") ? FEVER_GOLD : 1; addGold(Math.round((this.isBoss ? BOSS_GOLD : KILL_GOLD) * farmerTrait("kill_gold_mult", 1) * fev)); if (fev > 1) fx.coins.push({ x: this.pos.x, y: this.pos.y, t: 0 }); return true; } return false; }   // 일반 1, 돼지 보스 5
+  damage(a, crit) { if (!this.alive()) return false; a *= farmerTrait("damage_mult", 1); if (this.vulnTime > 0) a *= 1 + this.vuln / 100; if (this.flying) a *= farmerTrait("air_damage_mult", 1); this.hp -= a; if (this.big) bigBossPay(this); addDmgNum(this.pos.x, this.pos.y + this.barY, a, this, crit); if (this.hp <= 0) { this.done = true; Sound.sfx("monster_die"); if (this.big) { markPig(stageIdx, this.big.round, this.rage); bossStar(this.big.round); } const fev = hasHidden("h2") ? FEVER_GOLD : 1; addGold(Math.round((this.isBoss ? BOSS_GOLD : KILL_GOLD) * farmerTrait("kill_gold_mult", 1) * fev)); if (fev > 1) fx.coins.push({ x: this.pos.x, y: this.pos.y, t: 0 }); return true; } return false; }   // 일반 1, 돼지 보스 5
   stun(t, ice) { if (this.big) t *= BIG_STUN; if (this.rage) t *= RAGE_STUN; this.stunTime = Math.max(this.stunTime, t); if (ice) this.ice = true; }
   burn(dps, t) { this.burnDps = this.burnTime > 0 ? Math.max(this.burnDps, dps) : dps; this.burnTime = Math.max(this.burnTime, t); }
   knock(px) {   // 마늘: 길을 따라 뒤로 밀기 (큰 보스는 절반)
@@ -592,7 +592,7 @@ function drawDmgNums() {
     if (t < 0.15) s = 0.4 + 0.95 * (1 - Math.pow(1 - t / 0.15, 3));
     else if (t < 0.3) s = 1.35 - 0.35 * (t - 0.15) / 0.15;
     else if (t > 0.55) { const k = (t - 0.55) / 0.2; s = 1 - 0.7 * k; a = 1 - k; }
-    const big = Math.max(0.9, Math.min(1.4, 0.9 + n.v / 40)), h = 26 * S * s * big * (n.crit ? 1.55 : 1), y = n.y - 12 * S * (1 - Math.pow(1 - t / 0.75, 2));
+    const big = Math.max(0.9, Math.min(1.4, 0.9 + n.v / 40)), h = 26 * S * s * big * (n.crit ? 1.55 : 1), y = n.y - h / 2 - 16 * S - 12 * S * (1 - Math.pow(1 - t / 0.75, 2));   /* 숫자 아랫면이 체력바보다 16px 위: 체력바·남은 체력이 가려지지 않게 */
     const ims = String(n.v).split("").map(c => IMG["dmg_" + c]), ws = ims.map(im => im.naturalWidth * h / im.naturalHeight);
     let x = n.x - (ws.reduce((p, w) => p + w - h * 0.12, 0)) / 2;
     ctx.save(); ctx.globalAlpha = a; if (n.crit) { ctx.shadowColor = hasHidden("h3") ? "rgba(200,120,255,1)" : "rgba(255,40,20,1)"; ctx.shadowBlur = 10; ctx.filter = "hue-rotate(-25deg) saturate(1.6)"; }   // 치명타: 크고 붉게
@@ -1362,7 +1362,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.46";
+const VERSION = "1.47";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
