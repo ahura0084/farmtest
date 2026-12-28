@@ -474,7 +474,9 @@ class Enemy {
     if (this.poisonTime > 0) { this.poisonTime -= dt; this.poisonTick += dt; if (this.poisonTick >= 0.5) { this.poisonTick -= 0.5; if (this.damage(this.poisonDps * 0.5)) return; } }
     if (this.burnTime > 0) { this.burnTime -= dt; this.burnTick += dt; if (this.burnTick >= 0.5) { this.burnTick -= 0.5; if (this.damage(this.burnDps * 0.5)) return; } }   // 고추 화상
     if (this.stunTime <= 0) this.ice = false;
-    if (!this.big && !this.rage) { this.age = (this.age || 0) + dt; if (this.age >= RAGE_TIME) { this.rage = true; this.rageFlash = 0.8; } }   // 일반 몹: 나온 뒤 5분(게임 시간) 지나면 성남 → 기절 절반, 분홍빛
+    if (!this.big) { this.age = (this.age || 0) + dt;   /* 일반 몹: 나온 뒤 2분이면 성남(기절 절반, 분홍빛), 4분이면 또 절반(진한 분홍) */
+      if (!this.rage && this.age >= MOB_RAGE1) { this.rage = true; this.rageFlash = 0.8; }
+      if (!this.rageMore && this.age >= MOB_RAGE2) { this.rageMore = true; this.rageFlash = 0.8; } }   // 일반 몹: 나온 뒤 5분(게임 시간) 지나면 성남 → 기절 절반, 분홍빛
     if (this.big && !this.rage) { this.bigT = (this.bigT || 0) + dt; if (this.bigT >= BIG_RAGE_TIME) enrage(this); }
     if (SUMMON_ON && this.big && SUMMON_ROUNDS.includes(this.big.round)) { this.age2 = (this.age2 || 0) + dt;   /* 나온 지 10분: 2단계 화 → 30초마다 땅을 찍고 친구 2마리 */
       if (!this.rage2 && this.rage && this.age2 >= RAGE2_TIME) { this.rage2 = true; this.summonT = SUMMON_EVERY; showBanner("성난 돼지가 친구를 불러요!", 2.2); }
@@ -503,7 +505,7 @@ class Enemy {
   damage(a, crit) { if (!this.alive()) return false; a *= farmerTrait("damage_mult", 1); if (this.vulnTime > 0) a *= 1 + this.vuln / 100; if (this.flying) a *= farmerTrait("air_damage_mult", 1); this.hp -= a; if (this.big) bigBossPay(this); addDmgNum(this.pos.x, this.pos.y + this.barY, a, this, crit); if (this.hp <= 0) { this.done = true; Sound.sfx("monster_die"); if (this.big) { markPig(stageIdx, this.big.round, this.rage); bossStar(this.big.round); } const fev = hasHidden("h2") ? FEVER_GOLD : 1; addGold(Math.round((this.isBoss ? BOSS_GOLD : KILL_GOLD) * farmerTrait("kill_gold_mult", 1) * fev)); if (fev > 1) fx.coins.push({ x: this.pos.x, y: this.pos.y, t: 0 }); return true; } return false; }   // 일반 1, 돼지 보스 5
   shielded() { return !!this.slam || !!(this.friends && this.friends.some(f => f.alive())); }   /* 땅 찍는 동안·부른 친구가 살아 있는 동안 */
   stun(t, ice) { if (this.shielded()) return;   /* 기절 안 걸림 */
-    if (this.big) t *= BIG_STUN; if (this.rage) t *= RAGE_STUN; this.stunTime = Math.max(this.stunTime, t); if (ice) this.ice = true; }
+    if (this.big) t *= BIG_STUN; if (this.rage) t *= RAGE_STUN; if (this.rageMore) t *= RAGE_STUN; this.stunTime = Math.max(this.stunTime, t); if (ice) this.ice = true; }
   burn(dps, t) { this.burnDps = this.burnTime > 0 ? Math.max(this.burnDps, dps) : dps; this.burnTime = Math.max(this.burnTime, t); }
   knock(px) {   // 마늘: 길을 따라 뒤로 밀기 (큰 보스는 절반)
     if (this.big) px *= 0.5; const d = Math.min(this.progress, px); this.progress -= d; this.walked -= d; this.pos = pointAt(this.path, this.progress); this.last = { ...this.pos };
@@ -539,7 +541,7 @@ class Enemy {
     if (this.stunTime > 0 && this.ice) f = "hue-rotate(170deg) saturate(1.6) brightness(1.25)";   // 블루베리: 꽁꽁
     else if (this.stunTime > 0) f = "sepia(0.8) saturate(2) brightness(1.1)";
     else if (this.slowTime > 0) f = "hue-rotate(180deg) saturate(0.6) brightness(1.1)";
-    else if (this.rage && !this.big && !(this.rageFlash > 0)) f = "sepia(0.7) saturate(2.6) hue-rotate(300deg) brightness(1.08)";   // 성난 일반 몹: 분홍빛
+    else if (this.rage && !this.big && !(this.rageFlash > 0)) f = this.rageMore ? "sepia(0.85) saturate(4) hue-rotate(290deg) brightness(0.98)" : "sepia(0.7) saturate(2.6) hue-rotate(300deg) brightness(1.08)";   // 성난 일반 몹: 분홍빛 (4분 뒤 더 진하게)
     else if (this.rageFlash > 0) { const r = Math.ceil(this.rageFlash * 10) / 10; f = `sepia(${r}) saturate(${1 + r * 3}) hue-rotate(-${r * 40}deg)`; }
     ctx.drawImage(f ? tinted(im, f) : im, this.pos.x - w / 2, this.pos.y - h / 2, w, h);   /* 색 바꾼 그림은 한 번 만들어 두고 다시 쓴다 (ctx.filter는 폰에서 매우 느림) */
     if (this.vulnTime > 0) { ctx.strokeStyle = "rgba(191,140,255,0.8)"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(this.pos.x, this.pos.y, Math.abs(this.barY) * 0.55, 0, 7); ctx.stroke(); }
@@ -1085,7 +1087,7 @@ const BIG_BOSS = {
   50: { bars: [2.5, 5, 10], gold: [500, 1000, 2000], scale: 2.3, desc: "체력 2.5배 · 5배 · 10배" },   /* v1.51: 처음의 1/4 */
 };
 const BIG_STUN = 0.5, BOSS_INTRO = 3;
-const RAGE_TIME = 300, BIG_RAGE_TIME = 180, RAGE_STUN = 0.5;   /* 일반 몹 5분, 큰 보스(성난 돼지) 3분 */   // 큰 보스: 게임 시간 5분(배속 기준) 안에 못 잡으면 성난 돼지, 기절 또 절반
+const RAGE_TIME = 300, MOB_RAGE1 = 120, MOB_RAGE2 = 240, BIG_RAGE_TIME = 180, RAGE_STUN = 0.5;   /* 일반 몹 5분, 큰 보스(성난 돼지) 3분 */   // 큰 보스: 게임 시간 5분(배속 기준) 안에 못 잡으면 성난 돼지, 기절 또 절반
 let ragePop = null;   // "돼지가 화났다!" 글씨 { t }
 const SUMMON_ON = true;   /* 친구 부르기 켬 (v1.54) */
 const SUMMON_ROUNDS = [30, 40, 50], SUMMON_ROUND = 50,   /* 30·40·50R 성난 돼지 모두 친구를 부른다 (친구 체력 = 그 돼지 전체 체력의 1/10) */
@@ -1450,7 +1452,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.56";
+const VERSION = "1.57";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
