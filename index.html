@@ -1599,7 +1599,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.71";
+const VERSION = "1.72";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -2809,7 +2809,10 @@ let last = 0;
 // ---------- 인트로 영상 ----------
 /* 켤 때 한 번: "화면을 눌러 시작" → 영상(소리 O). 오른쪽 위 스킵.
    끝 무렵 영상 속 찌그러진 타이틀이 위아래로 늘어나 실제 메인 화면 자리에 맞고, 0.5초 동안 겹쳐지며 메인 화면으로 */
-const INTRO_STR0 = 8.3, INTRO_STR1 = 8.85, INTRO_FADE = 0.5, INTRO_AFADE = 2.2;   /* 화면은 0.5초, 소리는 2.2초에 걸쳐 영상 음악 → 타이틀 음악 */
+const INTRO_STR0 = 8.3, INTRO_STR1 = 8.85, INTRO_FADE = 0.5;
+/* 소리: 영상 7.6초부터 영상 음악이 줄어 영상 끝(10초) 전에 0이 되고, 같은 때 타이틀 음악이 3초에 걸쳐 커진다 (중간에 끊기지 않게) */
+const INTRO_A0 = 7.6, INTRO_A1 = 9.9, INTRO_BGM_IN = 3.0, INTRO_SKIP_AF = 1.5;
+let introAud = null;
 let introVid = null, introVol0 = 1, introAudT = 0, introState = "wait", introFadeT = 0, introFromH = null, introT = 0;
 const introBlur = document.createElement("canvas"); introBlur.width = 18; introBlur.height = 32;
 const INTRO_SKIP = { x: VW - 170, y: 28, w: 142, h: 58 };
@@ -2819,7 +2822,8 @@ function introEnsure() {
   v.addEventListener("ended", () => introSkip()); v.addEventListener("error", () => { screen = "title"; });
   return introVid = v;
 }
-function introSkip() { if (introState === "fade" || introState === "done") return; introState = "fade"; introFadeT = 0; if (introVid) introVol0 = introVid.volume; Sound.bgm("bgm_title", true, INTRO_AFADE); }
+function introAudioStart(mode) { if (introAud) return; introAud = { mode, t: 0, v0: introVid ? introVid.volume : 0 }; Sound.bgm("bgm_title", true, mode === "skip" ? 2.0 : INTRO_BGM_IN); }
+function introSkip() { if (introState === "fade" || introState === "done") return; introState = "fade"; introFadeT = 0; introAudioStart("skip"); }
 function introTap(p) {
   if (introState === "wait") { const v = introEnsure(); v.muted = !OPT.music && !OPT.sfx; v.volume = (OPT.musicVol || 75) / 100; v.play().then(() => { introState = "play"; }).catch(() => { screen = "title"; }); introState = "starting"; return; }
   if (introState === "play" && hit(p, pad(INTRO_SKIP))) { Sound.sfx("ui_tap"); introSkip(); }
@@ -2843,6 +2847,7 @@ function drawIntro(dt) {
   }
   if (introState === "play") {
     introDrawVideo(v, 1);
+    if (v.currentTime >= INTRO_A0) introAudioStart("video");
     if (v.currentTime >= INTRO_STR1) { introFromH = 1; introSkip(); }
     const r = INTRO_SKIP; ctx.fillStyle = "rgba(40,25,12,0.65)"; ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 29); ctx.fill();
     ctx.strokeStyle = "rgba(255,235,190,0.8)"; ctx.lineWidth = 3; ctx.stroke(); plainText("스킵 ▶", r.x + r.w / 2, r.y + r.h / 2, 30, "rgb(255,240,210)");
@@ -2856,9 +2861,11 @@ function drawIntro(dt) {
   if (u >= 1) { introState = "done"; screen = "title"; }
 }
 function stepIntroAudio(dt) {   /* 영상 소리는 화면이 바뀐 뒤에도 천천히 줄어든다 */
-  const v = introVid; if (!v || (introState !== "fade" && introState !== "done")) return;
-  introAudT += dt; const u = Math.min(1, introAudT / INTRO_AFADE); v.volume = Math.max(0, introVol0 * (1 - u));
-  if (u >= 1 || v.ended) { v.pause(); v.removeAttribute("src"); v.load(); introVid = null; }
+  const v = introVid; if (!v || !introAud) return;
+  introAud.t += dt;
+  const k = introAud.mode === "video" ? (INTRO_A1 - v.currentTime) / (INTRO_A1 - INTRO_A0) : 1 - introAud.t / INTRO_SKIP_AF;
+  const u = Math.max(0, Math.min(1, k)); v.volume = introAud.v0 * u * u;   /* 끝으로 갈수록 부드럽게 */
+  if (u <= 0 || v.ended) { v.pause(); v.removeAttribute("src"); v.load(); introVid = null; }
 }
 function loop(t) {
   const dt = Math.min(0.05, (t - last) / 1000 || 0); last = t;
