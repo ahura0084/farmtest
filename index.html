@@ -29,7 +29,7 @@ const OPT = (() => { const d = { music: true, sfx: true, musicVol: 75, sfxVol: 9
 function vibe(ms) { if (OPT.vib && navigator.vibrate) try { navigator.vibrate(ms); } catch (e) {} }   /* 진동 (안드로이드) */
 function saveOpt() { try { localStorage.setItem("fd_opt", JSON.stringify(OPT)); } catch (e) {} Sound.apply(); }
 const Sound = (() => {
-  let ac = null; const buf = {}; const last = {}; let bgmSrc = null, bgmName = "", wantBgm = "";
+  let ac = null; const buf = {}; const last = {}; let bgmSrc = null, bgmName = "", wantBgm = "", wantFade = 0;
   let musicGain, sfxGain;
   function init() {
     if (ac) return;
@@ -46,13 +46,15 @@ const Sound = (() => {
     const now = performance.now() / 1000; if (now - (last[n] || -10) < 0.06) return; last[n] = now;
     const s = ac.createBufferSource(); s.buffer = buf[n]; s.connect(sfxGain); s.start();
   }
-  function bgm(n, force) {
-    wantBgm = n;
+  function bgm(n, force, fadeIn) {   /* fadeIn: 초. 0에서 천천히 커지며 시작 */
+    wantBgm = n; if (fadeIn) wantFade = fadeIn;
     if (!ac || !buf[n]) return;
     if (!force && n === bgmName && bgmSrc) return;
     if (bgmSrc) { try { bgmSrc.stop(); } catch (e) {} }
-    const s = ac.createBufferSource(); s.buffer = buf[n]; s.loop = true; s.connect(musicGain); s.start();
-    bgmSrc = s; bgmName = n;
+    const s = ac.createBufferSource(), g = ac.createGain(); s.buffer = buf[n]; s.loop = true; s.connect(g); g.connect(musicGain);
+    const f = fadeIn || wantFade; wantFade = 0;
+    if (f) { g.gain.setValueAtTime(0, ac.currentTime); g.gain.linearRampToValueAtTime(1, ac.currentTime + f); }
+    s.start(); bgmSrc = s; bgmName = n;
   }
   function apply() { if (musicGain) musicGain.gain.value = OPT.music ? 0.66 * OPT.musicVol / 100 : 0; if (sfxGain) sfxGain.gain.value = OPT.sfx ? 0.78 * OPT.sfxVol / 100 : 0; }   /* 75%·90%일 때 예전 크기 */
   function hide(h) { if (!ac) return; try { h ? ac.suspend() : ac.resume(); } catch (e) {} }   /* 다른 앱·탭으로 가면 소리 멈춤 */
@@ -1596,7 +1598,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.68";
+const VERSION = "1.69";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -2806,8 +2808,8 @@ let last = 0;
 // ---------- 인트로 영상 ----------
 /* 켤 때 한 번: "화면을 눌러 시작" → 영상(소리 O). 오른쪽 위 스킵.
    끝 무렵 영상 속 찌그러진 타이틀이 위아래로 늘어나 실제 메인 화면 자리에 맞고, 0.5초 동안 겹쳐지며 메인 화면으로 */
-const INTRO_STR0 = 8.3, INTRO_STR1 = 8.85, INTRO_FADE = 0.5;
-let introVid = null, introState = "wait", introFadeT = 0, introFromH = null, introT = 0;
+const INTRO_STR0 = 8.3, INTRO_STR1 = 8.85, INTRO_FADE = 0.5, INTRO_AFADE = 2.2;   /* 화면은 0.5초, 소리는 2.2초에 걸쳐 영상 음악 → 타이틀 음악 */
+let introVid = null, introVol0 = 1, introAudT = 0, introState = "wait", introFadeT = 0, introFromH = null, introT = 0;
 const introBlur = document.createElement("canvas"); introBlur.width = 18; introBlur.height = 32;
 const INTRO_SKIP = { x: VW - 170, y: 28, w: 142, h: 58 };
 function introEnsure() {
@@ -2816,7 +2818,7 @@ function introEnsure() {
   v.addEventListener("ended", () => introSkip()); v.addEventListener("error", () => { screen = "title"; });
   return introVid = v;
 }
-function introSkip() { if (introState === "fade" || introState === "done") return; introState = "fade"; introFadeT = 0; Sound.bgm("bgm_title"); }
+function introSkip() { if (introState === "fade" || introState === "done") return; introState = "fade"; introFadeT = 0; if (introVid) introVol0 = introVid.volume; Sound.bgm("bgm_title", true, INTRO_AFADE); }
 function introTap(p) {
   if (introState === "wait") { const v = introEnsure(); v.muted = !OPT.music && !OPT.sfx; v.volume = (OPT.musicVol || 75) / 100; v.play().then(() => { introState = "play"; }).catch(() => { screen = "title"; }); introState = "starting"; return; }
   if (introState === "play" && hit(p, pad(INTRO_SKIP))) { Sound.sfx("ui_tap"); introSkip(); }
@@ -2849,12 +2851,18 @@ function drawIntro(dt) {
   if (introFromH === null && v) { const vw = v.videoWidth || 496, vh = v.videoHeight || 320; introFromH = Math.max(0, Math.min(1, (v.currentTime - INTRO_STR0) / (INTRO_STR1 - INTRO_STR0))); }
   introFadeT += dt; const u = Math.min(1, introFadeT / INTRO_FADE);
   titleTime += dt; drawTitle();
-  if (v && u < 1) { v.volume = Math.max(0, v.volume * (1 - u)); introDrawVideo(v, 1 - u); }
-  if (u >= 1) { introState = "done"; if (v) { v.pause(); v.removeAttribute("src"); v.load(); } introVid = null; screen = "title"; }
+  if (v && u < 1) introDrawVideo(v, 1 - u);
+  if (u >= 1) { introState = "done"; screen = "title"; }
+}
+function stepIntroAudio(dt) {   /* 영상 소리는 화면이 바뀐 뒤에도 천천히 줄어든다 */
+  const v = introVid; if (!v || (introState !== "fade" && introState !== "done")) return;
+  introAudT += dt; const u = Math.min(1, introAudT / INTRO_AFADE); v.volume = Math.max(0, introVol0 * (1 - u));
+  if (u >= 1 || v.ended) { v.pause(); v.removeAttribute("src"); v.load(); introVid = null; }
 }
 function loop(t) {
   const dt = Math.min(0.05, (t - last) / 1000 || 0); last = t;
   toast.t -= dt;
+  stepIntroAudio(dt);
   if (screen === "intro") drawIntro(dt);
   else if (screen === "title") { titleTime += dt; Sound.bgm("bgm_title"); drawTitle(); }
   else if (screen === "farmer") { Sound.bgm("bgm_title"); drawFarmer(); }
