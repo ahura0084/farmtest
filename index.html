@@ -485,7 +485,7 @@ class Enemy {
       if (!this.rageMore && this.age >= MOB_RAGE2) { this.rageMore = true; this.rageFlash = 0.8; } }   // 일반 몹: 나온 뒤 5분(게임 시간) 지나면 성남 → 기절 절반, 분홍빛
     if (this.big && !this.rage) { this.bigT = (this.bigT || 0) + dt; if (this.bigT >= BIG_RAGE_TIME) enrage(this); }
     if (SUMMON_ON && this.big && SUMMON_ROUNDS.includes(this.big.round)) { this.age2 = (this.age2 || 0) + dt;   /* 나온 지 10분: 2단계 화 → 30초마다 땅을 찍고 친구 2마리 */
-      if (!this.rage2 && this.rage && this.age2 >= RAGE2_TIME) { this.rage2 = true; this.summonT = SUMMON_EVERY; showBanner("성난 돼지가 친구를 불러요!", 2.2); }
+      if (!this.rage2 && this.rage && this.age2 >= RAGE2_TIME) { this.rage2 = true; this.summonT = SUMMON_EVERY; showBanner("성난 돼지가 친구를 불러요!", 2.2); vibe([120, 70, 120, 70, 200]); }   /* 2단계로 더 화남 */
       if (this.rage2 && !this.slam) { this.summonT += dt; if (this.summonT >= SUMMON_EVERY) { this.summonT = 0; this.slam = { t: 0, spawned: false }; this.stunTime = 0; this.ice = false; } } }   /* 기절 중이어도 풀고 바로 찍는다 */
     if (this.slam) { this.slam.t += dt / speed;   /* 땅 찍기 모션은 배속과 상관없이 같은 빠르기 */
       if (!this.slam.spawned && this.slam.t >= SLAM_HIT) { this.slam.spawned = true; summonFriends(this); }
@@ -1128,7 +1128,7 @@ function summonSpots(b) {
   return { stopNo, spots, one: same(spots[0], spots[1]) };
 }
 function summonFriends(b) {
-  slamFx.push({ x: b.pos.x, y: b.pos.y + (152 - 78) * b.sc, t: 0, r: b.px }); Sound.sfx("boss_appear");
+  slamFx.push({ x: b.pos.x, y: b.pos.y + (152 - 78) * b.sc, t: 0, r: b.px }); Sound.sfx("boss_appear"); vibe(180);   /* 땅 찍기: 쿵 */
   const { stopNo, spots, one } = summonSpots(b); b.friends = (b.friends || []).filter(f => f.alive());
   spots.forEach((c, i) => {
     const e = new Enemy("pig", (SUMMON_FIXED_HP[b.big.round] || b.maxHp * SUMMON_HP) / MON.pig.hp);   /* 친구 체력: 30R 3천, 40R 4천, 50R 5천 (고정) */ e.px *= SUMMON_SCALE; e.sc *= SUMMON_SCALE; e.barY = -e.px * 0.5 - 4; e.friend = true;
@@ -1149,6 +1149,7 @@ function drawSlamFx(dt) {
   slamFx = slamFx.filter(f => f.t < 0.9);
 }
 function enrage(e) {
+  if (e.big) vibe([90, 60, 90]);   /* 성난 돼지가 됨 */
   const old = IMG[`m_${e.id}_down_0`].naturalWidth;
   e.rage = true; e.id = "pig_rage"; e.nFrames = 8; e.fps = 10; e.frame = 0; e.rageFlash = 0.8;
   e.sc *= old / IMG["m_pig_rage_down_0"].naturalWidth;   // 그림 바탕 크기가 달라도 보이는 크기는 같게
@@ -1594,7 +1595,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.64";
+const VERSION = "1.65";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
