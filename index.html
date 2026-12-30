@@ -1629,7 +1629,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.91";
+const VERSION = "1.92";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -2116,7 +2116,7 @@ const SLOT_KEY = "fd_slots_v1", SLOT_COUNT = 4;
 function blankSave() { const sv = { gold: 0, cards: {}, stagesCleared: 0, stageStars: [0,0,0,0], farmer: "", farmerName: "", bestTimes: [0,0,0,0], bestDates: ["","","",""] }; START_CARDS.forEach(id => sv.cards[id] = { stars: 1, dup: 0 }); return sv; }
 function loadSlots() {
   try { const d = JSON.parse(localStorage.getItem(SLOT_KEY) || "null");
-    if (d && Array.isArray(d.slots)) return withWallet({ slots: d.slots.concat([null, null, null, null]).slice(0, 4).map(x => x && x.farmer ? Object.assign(blankSave(), x) : null), current: Math.max(0, Math.min(3, d.current | 0)), gold: d.gold, startGiven: d.startGiven }); } catch (e) {}
+    if (d && Array.isArray(d.slots)) return withWallet({ slots: d.slots.concat([null, null, null, null]).slice(0, 4).map(x => x && x.farmer ? Object.assign(blankSave(), x) : null), current: Math.max(0, Math.min(3, d.current | 0)), gold: d.gold, startGiven: d.startGiven, cards: d.cards }); } catch (e) {}
   const old = loadSave(); return withWallet({ slots: [old.farmer ? old : null, null, null, null], current: 0 });   // 예전 저장(칸 하나) → 1번 칸
 }
 // 금화는 모든 농장(캐릭터)이 같이 쓴다. 예전 저장은 칸들 중 가장 많은 금화로 합친다.
@@ -2124,12 +2124,15 @@ function withWallet(sl) {
   const have = sl.slots.filter(x => x);
   if (typeof sl.gold !== "number") sl.gold = have.reduce((m, x) => Math.max(m, x.gold | 0), 0);
   if (sl.startGiven === undefined) sl.startGiven = have.length > 0;   // 이미 캐릭터가 있었으면 첫 만원은 받은 걸로
+  if (!sl.cards || typeof sl.cards !== "object") {   // v1.92: 카드 도감도 모든 농장이 같이 쓴다. 예전 저장은 칸마다 더 좋은 카드로 합친다
+    const m = {}; have.forEach(x => { for (const id in x.cards || {}) { const c = x.cards[id], o = m[id]; if (!o || c.stars > o.stars || (c.stars === o.stars && (c.dup | 0) > (o.dup | 0))) m[id] = { stars: c.stars, dup: c.dup | 0 }; } });
+    sl.cards = Object.keys(m).length ? m : null; }
   return sl;
 }
 let SLOTS = loadSlots();
-let save = SLOTS.slots[SLOTS.current] || blankSave(); save.gold = SLOTS.gold;
-function writeSave() { if (save.farmer) { SLOTS.slots[SLOTS.current] = save; SLOTS.gold = save.gold | 0; SLOTS.slots.forEach(x => { if (x) x.gold = SLOTS.gold; }); } try { localStorage.setItem(SLOT_KEY, JSON.stringify(SLOTS)); } catch (e) {} }
-function selectSlot(i) { SLOTS.current = i; save = SLOTS.slots[i] || blankSave(); save.gold = SLOTS.gold; vAt = -1; villageUnlock = -1; writeSave(); }
+let save = SLOTS.slots[SLOTS.current] || blankSave(); save.gold = SLOTS.gold; if (save.farmer && SLOTS.cards) save.cards = SLOTS.cards;
+function writeSave() { if (save.farmer) { SLOTS.slots[SLOTS.current] = save; SLOTS.gold = save.gold | 0; SLOTS.cards = save.cards; SLOTS.slots.forEach(x => { if (x) { x.gold = SLOTS.gold; x.cards = SLOTS.cards; } }); } try { localStorage.setItem(SLOT_KEY, JSON.stringify(SLOTS)); } catch (e) {} }
+function selectSlot(i) { SLOTS.current = i; save = SLOTS.slots[i] || blankSave(); save.gold = SLOTS.gold; if (save.farmer && SLOTS.cards) save.cards = SLOTS.cards; vAt = -1; villageUnlock = -1; writeSave(); }
 function deleteSlot(i) { SLOTS.slots[i] = null; if (i === SLOTS.current) save = blankSave(); writeSave(); }
 function newGameIn(i, face, nm) { SLOTS.current = i; newGame(face, nm); }
 writeSave();
@@ -2148,9 +2151,9 @@ function level(cs) { const s0 = START_CARDS.length, t = (cardXp(cs) - s0) / (max
 function xpProgress(cs) { const lv = level(cs); if (lv >= MAX_LEVEL) return [1, 1]; const s0 = START_CARDS.length, span = maxXp() - s0;
   const a = s0 + Math.ceil(span * (lv - 1) / (MAX_LEVEL - 1) - 1e-4), b = s0 + Math.ceil(span * lv / (MAX_LEVEL - 1) - 1e-4); return [cardXp(cs) - a, Math.max(1, b - a)]; }
 const START_GOLD = 10000;   // 맨 처음 캐릭터를 만들 때 한 번만 주는 금화
-function newGame(face, nm) {   // 처음 캐릭터를 만들 때만 만원, 그다음부터는 같이 쓰는 금화 그대로
+function newGame(face, nm) {   // 처음 캐릭터를 만들 때만 만원, 그다음부터는 같이 쓰는 금화·카드 그대로
   if (!SLOTS.startGiven) { SLOTS.gold = (SLOTS.gold | 0) + START_GOLD; SLOTS.startGiven = true; }
-  save = { gold: SLOTS.gold, cards: {}, stagesCleared: 0, stageStars: [0,0,0,0], farmer: face, farmerName: nm }; START_CARDS.forEach(id => save.cards[id] = { stars: 1, dup: 0 }); vAt = -1; villageUnlock = -1; writeSave(); }
+  save = { gold: SLOTS.gold, cards: SLOTS.cards || {}, stagesCleared: 0, stageStars: [0,0,0,0], farmer: face, farmerName: nm }; START_CARDS.forEach(id => { if (!save.cards[id]) save.cards[id] = { stars: 1, dup: 0 }; });   /* v1.92: 새 캐릭터도 같이 쓰는 카드 도감 그대로 */ vAt = -1; villageUnlock = -1; writeSave(); }
 // 랭킹용 기록 (지금은 저장만 한다): 스테이지마다 최단 클리어 시간(초, 실제 걸린 시간. 일시정지 뺌)과 세운 날
 function markCleared(i, stars, time) {   // stars: 이번에 받은 별 (더 많을 때만 바꾼다)
   if (!save.bestTimes) save.bestTimes = [0, 0, 0, 0]; if (!save.bestDates) save.bestDates = ["", "", "", ""];
