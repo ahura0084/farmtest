@@ -1604,7 +1604,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.74";
+const VERSION = "1.75";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -1769,7 +1769,7 @@ const pigCount = r => (r.boss30 ? 1 : 0) + (r.boss40 ? 1 : 0) + (r.boss50 ? 1 : 
 function rankCmp(a, b) {   /* 돼지 먼저: 잡은 돼지 + 다음 돼지를 깎은 % 가 큰 순 → 같으면 빠른 시간 → 먼저 세운 순 */
   const pr = (r) => (r.boss30 ? 100 : (r.pct30 || 0)) + (r.boss40 ? 100 : (r.pct40 || 0)) + (r.boss50 ? 100 : (r.pct50 || 0));
   const qa = pr(a), qb = pr(b); if (qa !== qb) return qb - qa;
-  const ra = a.rage ? 1 : 0, rb = b.rage ? 1 : 0; if (ra !== rb) return rb - ra;   /* 같으면 성난 돼지를 잡은 쪽 */
+  const ra = a.rage ? 1 : 0, rb = b.rage ? 1 : 0; if (qa < 300 && ra !== rb) return rb - ra;   /* 같으면 성난 돼지를 잡은 쪽 (v1.75: 돼지 3마리 다 잡았으면 시간만 본다) */
   const ta = a.best_time ?? Infinity, tb = b.best_time ?? Infinity;
   if (ta !== tb) return ta - tb;
   return String(a.updated_at || "").localeCompare(String(b.updated_at || ""));
