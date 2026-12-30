@@ -1604,7 +1604,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.78";
+const VERSION = "1.79";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -1992,6 +1992,7 @@ function drawVillage(dt) {
   img("village_bg", 0, 0, 756 * S, 1344 * S);
   const opened = Math.min((save.stagesCleared | 0) + 1, V_NODES.length), lk = IMG.v_lock;
   if (vAt < 0 || vAt >= opened) vAt = opened - 1;
+  if (villageUnlock >= STAGES.length) villageUnlock = -1;
   if (villageUnlock > 0) { vAt = villageUnlock - 1; vLock = { i: villageUnlock, t: 0 }; vStartWalk(villageUnlock, V_T.idle + V_T.shake + V_T.pop, null); villageUnlock = -1; }
   const lh = VC.lock_h * S, lw = lk.naturalWidth * lh / lk.naturalHeight;
   if (vLock) vLock.t += dt;
@@ -2122,7 +2123,7 @@ function newGame(face, nm) {   // 처음 캐릭터를 만들 때만 만원, 그�
 function markCleared(i, stars, time) {   // stars: 이번에 받은 별 (더 많을 때만 바꾼다)
   if (!save.bestTimes) save.bestTimes = [0, 0, 0, 0]; if (!save.bestDates) save.bestDates = ["", "", "", ""];
   if (time > 0 && (!(save.bestTimes[i] > 0) || time < save.bestTimes[i])) { const d = new Date(), p = (n) => String(n).padStart(2, "0");
-    runImproved = true; runClear = Math.round(time * 100) / 100; save.bestTimes[i] = Math.round(time * 100) / 100; save.bestDates[i] = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; } if (stars > 0) save.stageStars[i] = Math.max(save.stageStars[i] | 0, stars); if ((save.stageStars[i] | 0) >= 3) { if (i + 1 > (save.stagesCleared | 0)) villageUnlock = i + 1; save.stagesCleared = Math.max(save.stagesCleared | 0, i + 1); } writeSave(); }   // 50R 돼지를 잡아야(별 3개) 다음 스테이지가 열린다   // 다음 스테이지가 열린다 (마을에서 자물쇠가 풀리고 농부가 걸어간다)   // 다음 스테이지가 열린다
+    runImproved = true; runClear = Math.round(time * 100) / 100; save.bestTimes[i] = Math.round(time * 100) / 100; save.bestDates[i] = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; } if (stars > 0) save.stageStars[i] = Math.max(save.stageStars[i] | 0, stars); if ((save.stageStars[i] | 0) >= 3) { if (i + 1 > (save.stagesCleared | 0) && i + 1 < STAGES.length) villageUnlock = i + 1;   /* v1.79: 마지막 스테이지를 깨면 열 다음 스테이지가 없다 */ save.stagesCleared = Math.max(save.stagesCleared | 0, i + 1); } writeSave(); }   // 50R 돼지를 잡아야(별 3개) 다음 스테이지가 열린다   // 다음 스테이지가 열린다 (마을에서 자물쇠가 풀리고 농부가 걸어간다)   // 다음 스테이지가 열린다
 function addGold(n) { save.gold = Math.max(0, save.gold + n); writeSave(); }
 function addCard(id) {
   const r = { id, new: false, starUp: false }, c = save.cards[id];
