@@ -121,6 +121,7 @@ let blocked, towers, withered, pending, pathCells, phase, lives, maxLives, waveN
     banner, bounceT, farmerOn, mergeCell, paused;
 let speed = 1;
 const splashes = [], rings = [], lines = [], clouds = [], bursts = [];   /* bursts: 불독 펑 · 얼음 깨짐 */
+const STACK_CD = 1, FREEZE_SPLASH = 0.7, CLOUD_SPLASH = 0.7;   /* 양파 구름 피해 70% */   /* 블루베리: 직접 맞지 않은 주변 몹은 피해 70% */   /* v1.94: 한 몹에 중첩은 종류마다 1초에 1개까지 */
 const FIRE_STACK = 5, FIRE_BLAST_R = 1.3, FIRE_BLAST_PCT = 6, POISON_BLAST_PCT = 1,   /* v1.91: 양파는 모든 피해 절반 */ FROST_STACK = 5, FREEZE_T = 1, SHATTER_PCT = 4;   // 터짐 고리(수박·코코넛·마늘), 고추 불길, 양파 구름
 // 토마토가 터진 자리 바닥 얼룩: 톡 퍼졌다가(0.15초) 3초 뒤 사라진다 (마지막 0.6초 동안 옅어짐). 몬스터·타워보다 아래.
 let groundSplats = [];
@@ -369,12 +370,12 @@ class Tower {
           if (Math.hypot(e.pos.x - (fx + (tx - fx) * u), e.pos.y - (fy + (ty - fy) * u)) <= w / 2 + cell.x * 0.25) { hit(e); if (st.burn_mult) e.burn((st.damage || 1) * st.burn_mult, st.burn_time || 2, st.burn_pct || 0); } });
         lines.push({ ax: fx, ay: fy, bx: tx, by: ty, w, t: 0 }); Sound.sfx("hit"); break;
       }
-      case "cloud": if (target) hit(target); clouds.push({ x: hitPos.x, y: hitPos.y, r: st.cloud_radius || 60, dps: st.cloud_dps || 6, slow: st.cloud_slow || 0, life: st.cloud_time || 3, pct: st.cloud_pct || 0, t: 0, tick: 0 }); Sound.sfx("slow_hit"); break;   // 양파
+      case "cloud": if (target) { hit(target); target.addPoi(1); } clouds.push({ x: hitPos.x, y: hitPos.y, r: st.cloud_radius || 60, dps: st.cloud_dps || 6, slow: st.cloud_slow || 0, life: st.cloud_time || 3, pct: st.cloud_pct || 0, t: 0, tick: 0 }); Sound.sfx("slow_hit"); break;   // 양파
       case "debuff": { const r = st.debuff_radius || 70; near(hitPos, r).forEach(e => e.vulnerable(st.debuff_percent || 20, st.debuff_time || 3)); if (target) hit(target);   // 마늘
         rings.push({ x: hitPos.x, y: hitPos.y, r, t: 0, c: [217, 204, 255] }); Sound.sfx("hit"); break; }
       case "poison": if (target) { target.poison(st.poison_dps || 5, st.poison_time || 3); hit(target); Sound.sfx("hit"); } break;   // 레몬
       case "knockback": if (target) { hit(target); if (st.push_pct && target.alive()) target.damage(Math.max(target.hp * st.push_pct, target.maxHp * PCT_FLOOR) / 100 * (target.isBoss ? GARLIC_BOSS : 1));   /* v1.74 마늘: 밀 때 최대 체력의 % (보스는 1/50) */ if (target.alive()) target.knock(cell.y * (st.push_cells || 1)); rings.push({ x: hitPos.x, y: hitPos.y, r: cell.x * 0.45, t: 0, c: [236, 230, 200] }); Sound.sfx("hit"); } break;   // 마늘: 한 칸 뒤로
-      case "freeze": { const r = st.freeze_radius || 60; near(hitPos, r).forEach(e => { e.slow(st.slow_percent || 40, st.slow_duration || 1.5); hit(e); });   // 블루베리: 꽁꽁 얼려 느리게
+      case "freeze": { const r = st.freeze_radius || 60; near(hitPos, r).forEach(e => { e.slow(st.slow_percent || 40, st.slow_duration || 1.5, e !== target); hit(e, e === target ? dmg : dmg * FREEZE_SPLASH); });   /* 직접 맞은 몹만 얼음 중첩, 나머지는 느려지고 피해는 조금 덜 */   // 블루베리: 꽁꽁 얼려 느리게
         rings.push({ x: hitPos.x, y: hitPos.y, r, t: 0, c: [150, 210, 255] }); Sound.sfx("stun_hit"); break; }
       case "vuln": if (target) { target.vulnerable(st.vuln_percent || 20, st.vuln_time || 3); hit(target); Sound.sfx("hit"); } break;   // 레몬: 더 아프게
       case "thorn": { near(this.pos, st.range || 80).forEach(e => { if (!e.flying || this.data.targets_air) hit(e); });   // 파인애플: 옆을 지나가는 몬스터를 모두 찌른다
@@ -482,6 +483,7 @@ class Enemy {
     if (this.slowTime > 0) { this.slowTime -= dt; if (this.slowTime <= 0) { this.slowFactor = 1; this.frost = 0; } }
     if (this.fireT > 0) { this.fireT -= dt; if (this.fireT <= 0) this.fireStk = 0; }
     if (this.poiT > 0) { this.poiT -= dt; if (this.poiT <= 0) this.poiStk = 0; }
+    if (this.stkCdF > 0) this.stkCdF -= dt; if (this.stkCdP > 0) this.stkCdP -= dt; if (this.stkCdI > 0) this.stkCdI -= dt;
     if (this.vulnTime > 0) this.vulnTime -= dt; if (this.knockCd > 0) this.knockCd -= dt;
     if (this.poisonTime > 0) { this.poisonTime -= dt; this.poisonTick += dt; if (this.poisonTick >= 0.5) { this.poisonTick -= 0.5; if (this.damage(this.poisonDps * 0.5)) return; } }
     if (this.burnTime > 0) { this.burnTime -= dt; this.burnTick += dt; if (this.burnTick >= 0.5) { this.burnTick -= 0.5; if (this.damage(this.burnDps * 0.5)) return; } }   // 고추 화상
@@ -520,14 +522,14 @@ class Enemy {
     if (this.big) t *= BIG_STUN; if (this.rage) t *= RAGE_STUN; if (this.rageMore) t *= RAGE_STUN; this.stunTime = Math.max(this.stunTime, t); if (ice) this.ice = true; }
   burn(dps, t, pct) { if (pct) dps += Math.max(this.hp * pct, this.maxHp * PCT_FLOOR) / 100 * (this.isBoss ? PCT_BOSS : 1);   /* v1.84 고추: 매초 남은 체력의 % */
     this.burnDps = this.burnTime > 0 ? Math.max(this.burnDps, dps) : dps; this.burnTime = Math.max(this.burnTime, t); this.addFire(1); }
-  addFire(n) { this.fireStk = (this.fireStk || 0) + n; this.fireT = 3; if (this.fireStk >= FIRE_STACK) { this.fireStk = 0; fireBlast(this, 'fire'); } }   /* 불: 고추 화상 5번이면 펑 */
-  addPoi(n) { this.poiStk = (this.poiStk || 0) + n; this.poiT = 3; if (this.poiStk >= FIRE_STACK) { this.poiStk = 0; fireBlast(this, 'poison'); } }   /* 독: 양파 구름 5번이면 펑 */
+  addFire(n) { if (this.stkCdF > 0) return; this.stkCdF = STACK_CD; this.fireStk = (this.fireStk || 0) + n; this.fireT = 3; if (this.fireStk >= FIRE_STACK) { this.fireStk = 0; fireBlast(this, 'fire'); } }   /* 불: 고추 화상 5번이면 펑 */
+  addPoi(n) { if (this.stkCdP > 0) return; this.stkCdP = STACK_CD; this.poiStk = (this.poiStk || 0) + n; this.poiT = 3; if (this.poiStk >= FIRE_STACK) { this.poiStk = 0; fireBlast(this, 'poison'); } }   /* 독: 양파 구름 5번이면 펑 */
   knock(px) { if (this.big) { if (this.knockCd > 0) return; this.knockCd = BIG_KNOCK_CD; px *= BIG_PUSH; }   // 마늘: 길을 따라 뒤로 밀기 (v1.73: 큰 보스도 똑같이)
     const d = Math.min(this.progress, px); this.progress -= d; this.walked -= d; this.pos = pointAt(this.path, this.progress); this.last = { ...this.pos };
   }   // 큰 보스는 기절 절반
   vulnerable(pct, t) { this.vuln = this.vulnTime > 0 ? Math.max(this.vuln, pct) : pct; this.vulnTime = Math.max(this.vulnTime, t); }   // 마늘
   poison(dps, t) { this.poisonDps = this.poisonTime > 0 ? Math.max(this.poisonDps, dps) : dps; this.poisonTime = Math.max(this.poisonTime, t); }   // 레몬
-  slow(pct, t, noFrost) { if (!noFrost && !this.big && !this.isBoss && this.slowTime > 0) { this.frost = (this.frost || 0) + 1; if (this.frost >= FROST_STACK) { this.frost = 0; this.stunTime = Math.max(this.stunTime, FREEZE_T); this.ice = true; bursts.push({ k: 'ice', x: this.pos.x, y: this.pos.y, r: cell.x * 0.9, t: 0 }); this.damage(Math.max(this.hp * SHATTER_PCT, this.maxHp * PCT_FLOOR * 2) / 100); } }
+  slow(pct, t, noFrost) { if (!noFrost && !this.big && !this.isBoss && this.slowTime > 0 && !(this.stkCdI > 0)) { this.stkCdI = STACK_CD; this.frost = (this.frost || 0) + 1; if (this.frost >= FROST_STACK) { this.frost = 0; this.stunTime = Math.max(this.stunTime, FREEZE_T); this.ice = true; bursts.push({ k: 'ice', x: this.pos.x, y: this.pos.y, r: cell.x * 0.9, t: 0 }); this.damage(Math.max(this.hp * SHATTER_PCT, this.maxHp * PCT_FLOOR * 2) / 100); } }
     let f = Math.min(this.slowFactor, 1 - pct / 100);
     if (this.big && this.slowTime > 0) f = Math.max(1 - BIG_SLOW_CAP, this.slowFactor * (1 - BIG_SLOW_STACK));   /* 큰 보스: 느려진 채로 또 맞으면 10%씩 더 (최대 30%) */
     f = Math.max(f, this.big || this.isBoss ? 1 - BOSS_SLOW_MAX : 1 - MOB_SLOW_MAX);   /* v1.93: 느리게 최대치 일반 50%, 보스 30% */
@@ -822,7 +824,7 @@ function update(dt) {
   for (const a of [rings, lines]) for (let i = a.length - 1; i >= 0; i--) { a[i].t += dt; if (a[i].t >= (a === rings ? 0.35 : 0.25)) a.splice(i, 1); }
   for (let i = bursts.length - 1; i >= 0; i--) { bursts[i].t += dt; if (bursts[i].t >= 0.5) bursts.splice(i, 1); }
   for (let i = clouds.length - 1; i >= 0; i--) { const z = clouds[i]; z.t += dt; z.tick += dt;
-    if (z.tick >= 0.5) { z.tick -= 0.5; enemies.forEach(e => { if (e.alive() && Math.hypot(e.pos.x - z.x, e.pos.y - z.y) <= z.r) { if (z.slow) e.slow(z.slow, 0.6, true); if (z.pct) e.addPoi(0.5); e.damage(z.dps * 0.5 + (z.pct ? Math.max(e.hp * z.pct, e.isBoss ? 0 : e.maxHp * PCT_FLOOR * 0.5) / 100 * 0.5 * (e.isBoss ? PCT_BOSS : 1) : 0)); }   /* v1.74 양파: 매초 최대 체력의 % */ }); }
+    if (z.tick >= 0.5) { z.tick -= 0.5; enemies.forEach(e => { if (e.alive() && Math.hypot(e.pos.x - z.x, e.pos.y - z.y) <= z.r) { if (z.slow) e.slow(z.slow, 0.6, true); e.damage(CLOUD_SPLASH * (z.dps * 0.5) + CLOUD_SPLASH * (z.pct ? Math.max(e.hp * z.pct, e.isBoss ? 0 : e.maxHp * PCT_FLOOR * 0.5) / 100 * 0.5 * (e.isBoss ? PCT_BOSS : 1) : 0)); }   /* v1.74 양파: 매초 최대 체력의 % */ }); }
     if (z.t >= z.life) clouds.splice(i, 1); }
   const dance = phase !== "wave";
   const bk = BOUNCE_ORDER[Math.floor(bounceT / BOUNCE_STEP) % 4];
@@ -1630,7 +1632,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.93";
+const VERSION = "1.94";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -2186,9 +2188,9 @@ const HEROES = [
   ["watermelon", "수박", 3, "범위", "거대 폭탄: 넓게 터지고 파편 3개 (30%)"],
   ["corn", "옥수수", 2, "범위", "팝콘 연쇄: 2~3번 튕김, 잡을 때마다 공격력 +1.5"],
   ["chili", "고추", 2, "지속 피해", "불길: 화상 매초 남은 체력 0.5%, 5중첩이면 펑"],
-  ["onion", "양파", 3, "지속 피해", "독 구름: 매초 남은 체력 0.1%, 5중첩이면 펑"],
+  ["onion", "양파", 3, "지속 피해", "독 구름: 직접 맞은 적만 중첩, 5중첩이면 펑"],
   ["garlic", "마늘", 2, "방해", "밀어내기: 5초마다 1/8칸, 남은 체력의 0.5%"],
-  ["blueberry", "블루베리", 3, "방해", "꽁꽁: 주변 40~50% 느리게, 5중첩이면 1초 얼음"],
+  ["blueberry", "블루베리", 3, "방해", "꽁꽁: 주변 느리게, 직접 맞은 적만 중첩·5중첩이면 얼음"],
   ["lemon", "레몬", 1, "지원", "약하게: 3초 동안 20~30% 더 아프게"],
   ["pineapple", "파인애플", 3, "지원", "가시 갑옷: 0.5초마다 옆 몬스터를 다 찔러요"],
   ["strawberry", "딸기", 3, "지원", "회복: 웨이브마다 하트 +1 (3단계 +2), 5판 뒤 시듦"],
