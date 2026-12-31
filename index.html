@@ -529,7 +529,8 @@ class Enemy {
   poison(dps, t) { this.poisonDps = this.poisonTime > 0 ? Math.max(this.poisonDps, dps) : dps; this.poisonTime = Math.max(this.poisonTime, t); }   // 레몬
   slow(pct, t, noFrost) { if (!noFrost && !this.big && !this.isBoss && this.slowTime > 0) { this.frost = (this.frost || 0) + 1; if (this.frost >= FROST_STACK) { this.frost = 0; this.stunTime = Math.max(this.stunTime, FREEZE_T); this.ice = true; bursts.push({ k: 'ice', x: this.pos.x, y: this.pos.y, r: cell.x * 0.9, t: 0 }); this.damage(Math.max(this.hp * SHATTER_PCT, this.maxHp * PCT_FLOOR * 2) / 100); } }
     let f = Math.min(this.slowFactor, 1 - pct / 100);
-    if (this.big && this.slowTime > 0) f = Math.max(1 - BIG_SLOW_CAP, this.slowFactor * (1 - BIG_SLOW_STACK));   /* 큰 보스: 느려진 채로 또 맞으면 10%씩 더 (최대 70%) */
+    if (this.big && this.slowTime > 0) f = Math.max(1 - BIG_SLOW_CAP, this.slowFactor * (1 - BIG_SLOW_STACK));   /* 큰 보스: 느려진 채로 또 맞으면 10%씩 더 (최대 30%) */
+    f = Math.max(f, this.big || this.isBoss ? 1 - BOSS_SLOW_MAX : 1 - MOB_SLOW_MAX);   /* v1.93: 느리게 최대치 일반 50%, 보스 30% */
     this.slowFactor = f; this.slowTime = Math.max(this.slowTime, t); }
   draw() {
     if (this.big && this.shielded()) {   /* 기절 안 걸림 표시: 발밑에 금빛 고리가 숨 쉬듯 */
@@ -1122,7 +1123,7 @@ const BIG_BOSS = {
   50: { bars: [2.5, 5, 10], gold: [500, 1000, 2000], scale: 2.3, desc: "체력 2.5배 · 5배 · 10배" },   /* v1.51: 처음의 1/4 */
 };
 const BIG_STUN = 0.5, BOSS_INTRO = 3;
-const BIG_SLOW_STACK = 0.10, BIG_SLOW_CAP = 0.70;   /* v1.73 */
+const BIG_SLOW_STACK = 0.10, BIG_SLOW_CAP = 0.30, MOB_SLOW_MAX = 0.5, BOSS_SLOW_MAX = 0.3;   /* v1.93: 보스 최대 30%, 일반 최대 50% */
 const PCT_FLOOR = 0.15, PCT_BOSS = 0.26,   /* v1.87: 고추·양파 보스 2배 (0.13 → 0.26) */ GARLIC_BOSS = 0.03,   /* v1.86: % 피해는 남은 체력 기준이되 최소 최대 체력의 0.15%. 고추·양파 보스 0.325배 */
   BIG_PUSH = 1, BIG_KNOCK_CD = 3;   /* v1.78: 큰 보스는 3초에 한 번만 밀린다 (마늘 여러 개로 못 지나가게 막는 것 방지) */   /* v1.77: 보스에게 % 피해 고추·양파 0.15배, 마늘 0.04배. 마늘은 보스를 2배로 (반 칸) 민다 */   /* v1.74: 최대 체력 % 피해가 보스에게는 고추·양파 1/10, 마늘 1/50 */
 const RAGE_TIME = 300, MOB_RAGE1 = 60, MOB_RAGE2 = 120, BIG_RAGE_TIME = 180, RAGE_STUN = 0.5;   /* 일반 몹 5분, 큰 보스(성난 돼지) 3분 */   // 큰 보스: 게임 시간 5분(배속 기준) 안에 못 잡으면 성난 돼지, 기절 또 절반
@@ -1629,7 +1630,7 @@ let cntSec = -1, cntT0 = 0, talkUntil = 0;
 let titleTime = 0, toast = { text: "", t: 0 }, playDown = false;
 // ---------- 버전과 업데이트 ----------
 // 업데이트할 때마다 0.01씩 올린다. 같은 주소(farmtest)의 version.json에 더 높은 번호가 있으면 메인 화면에 업데이트 창이 뜬다.
-const VERSION = "1.92";
+const VERSION = "1.93";
 let updateTo = null, updSize = 0, updT = 0, updDown = false;
 // 내려받기: { got, total, shown, done(완성된 뒤 지난 시간), err }
 let updDl = null;
@@ -2176,7 +2177,7 @@ function buyCards(n, price) {
 // ---------- HEROES 도감 ----------
 const HEROES = [
   ["tomato", "토마토", 1, "범위", "즙 폭발: 주변 맞힘, 잡을 때마다 공격력 +0.75"],
-  ["broccoli", "브로콜리", 1, "방해", "느리게: 40~60%, 5중첩이면 1초 꽁꽁 (보스 제외)"],
+  ["broccoli", "브로콜리", 1, "방해", "느리게: 40~50%, 5중첩이면 1초 꽁꽁 (보스 제외)"],
   ["carrot", "당근", 1, "공격", "관통: 일직선 다 뚫기, 잡을 때마다 공격력 +1.5"],
   ["banana", "바나나", 2, "공격", "부메랑: 갔다 오며 두 번 맞힘, 하늘 3배"],
   ["avocado", "아보카도", 2, "공격", "씨앗 튕기기: 강한 한 방 + 옆에 50% 튕김"],
